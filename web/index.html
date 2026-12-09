@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>바람 자비스 · BARAM-JARVIS</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#060a13">
+<link rel="icon" type="image/png" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600&family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-mode="full" data-state="boot">
+<svg id="frame" aria-hidden="true"></svg>
+
+<header id="hud">
+  <canvas id="ring" width="144" height="144" aria-hidden="true"></canvas>
+  <div class="hud-mid">
+    <div class="hud-top"><span class="brand">JARVIS</span><span class="state" id="state">준비 중</span></div>
+    <p class="heard" id="heard" aria-live="polite">자료를 불러오는 중입니다.</p>
+  </div>
+  <div class="hud-btns">
+    <button type="button" class="ib" id="b-mic" aria-pressed="true" title="마이크 켜기/끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3M8.5 21h7"/></svg><span class="sr">마이크</span></button>
+    <button type="button" class="ib" id="b-voice" aria-pressed="true" title="음성으로 답하기 켜기/끄기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span class="sr">음성 답변</span></button>
+    <button type="button" class="ib" id="b-set" aria-pressed="false" title="설정"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 12h3M11 12h9M4 17h12M20 17h0"/><circle cx="16" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="18" cy="17" r="2"/></svg><span class="sr">설정</span></button>
+    <button type="button" class="ib" id="b-fold" title="접기/펼치기"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 14.5l6-6 6 6"/></svg><span class="sr">접기</span></button>
+    <button type="button" class="ib" id="b-close" title="자비스 끄기" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></svg><span class="sr">끄기</span></button>
+  </div>
+  <button type="button" id="promo" hidden></button>
+</header>
+
+<main id="stage">
+  <div id="view"></div>
+</main>
+
+<footer id="dock">
+  <form id="ask" autocomplete="off">
+    <label class="sr" for="q">직접 입력해서 찾기</label>
+    <input id="q" type="text" placeholder="직접 입력해서 찾기 · 예) 왕퀘" spellcheck="false">
+    <button type="submit">찾기</button>
+  </form>
+  <p class="meta"><span id="asof"></span><button type="button" class="link" id="b-refresh">자료 새로 받기</button></p>
+</footer>
+
+<div id="toast" role="status" hidden></div>
+
+<script src="engine.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>
