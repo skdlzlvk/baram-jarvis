@@ -1,0 +1,1089 @@
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* 비활성 콘텐츠 (게임 Data/BaramBlockedContent.csv enabled=1, 2026-11-01 · 11-03 갱신): 목록에 그대로 두고 이름 취소선 + "비활성" 표지 */
+const BLK = {"item": ["911001", "911002", "911003", "911004", "911005", "911006", "911007", "911008", "911009", "911010", "911011", "911012", "228", "1006", "1012", "1013", "3042", "10041", "10132", "10146", "10165", "10167", "10168", "20113", "20170", "10133", "14005", "14006"], "npc": ["911001", "911002"], "quest": ["911102"], "map": ["주작지하수로", "주작지하수로1층", "주작지하수로2층", "주작지하수로3층", "주작지하수로4층", "주작지하수로5층", "주작지하수로6층", "주작지하수로7층", "주작지하수로8층", "주작지하수로9층", "백호지하수로", "백호지하수로1층", "백호지하수로2층", "백호지하수로3층", "백호지하수로4층", "백호지하수로5층", "백호지하수로6층", "백호지하수로7층", "백호지하수로8층", "백호지하수로9층", "청룡지하수로", "청룡지하수로1층", "청룡지하수로2층", "청룡지하수로3층", "청룡지하수로4층", "청룡지하수로5층", "청룡지하수로6층", "청룡지하수로7층", "청룡지하수로8층", "청룡지하수로9층", "현무지하수로", "현무지하수로1층", "현무지하수로2층", "현무지하수로3층", "현무지하수로4층", "현무지하수로5층", "현무지하수로6층", "현무지하수로7층", "현무지하수로8층", "현무지하수로9층"], "spell": [], "event": ["경마"]};
+const isOff = (k, key) => (BLK[k] || []).includes(String(key));
+const OFF = (k, key) => isOff(k, key) ? ' class="off"' : '';
+const BG = (k, key) => isOff(k, key) ? '<span class="chip bad offb" title="현재 게임에서 이용할 수 없는 콘텐츠입니다">비활성</span>' : '';
+const coll = new Intl.Collator('ko');
+const fmt = n => n == null ? '–' : Number(n).toLocaleString('ko-KR');
+// 서버 경험치 배율 (게임 BaramFormula.ExpMultiplier 3 = 99 미만, ExpMultiplierMax 2 = 99 이상) — 지시원문: "99레벨 이상 = 얼마, 미만= 얼마 이렇게"
+const XMUL = { lo: 3, hi: 2 };
+const xMul = (v, k) => Math.floor(v * XMUL[k]);
+const xTxt = (m, f, k) => m.xr ? `${f(xMul(m.xr[0], k))}~${f(xMul(m.xr[1], k))}` : f(xMul(m.x, k));
+const xBoth = (m, f) => `99 미만 ${xTxt(m, f, 'lo')} · 99 이상 ${xTxt(m, f, 'hi')}`;
+const norm = s => String(s ?? '').toLowerCase().replace(/\s+/g, '');
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const cache = {};
+/* 148 테스트 대기 묶음: index.html 의 <script type="application/json" class="p148"> 블록을 자료 위에 겹침 (블록을 지우면 그 묶음 내용만 빠짐) */
+const OVL = [...document.querySelectorAll('script.p148')].map(el => { try { return JSON.parse(el.textContent); } catch (e) { return null; } }).filter(Boolean);
+function overlay(name, j) {
+  for (const d of OVL) {
+    const o = d[name]; if (!o) continue;
+    if (name === 'items.json') {
+      if (o.items) { const m = new Map(j.items.map(x => [x.id, x])); for (const it of o.items) { if (m.has(it.id)) Object.assign(m.get(it.id), it); else { j.items.push(it); m.set(it.id, it); } } }
+      if (o.rp) for (const x of j.items) if (o.rp[x.id]) x.rp = o.rp[x.id];
+      if (o.recipes) j.recipes.push(...o.recipes);
+      if (o.recipeMats) for (const p of o.recipeMats) { const r = j.recipes.find(x => x.s[0][0] === p.out); if (r) r.c = p.c; }
+    } else if (name === 'names.json') { if (o.i) Object.assign(j.i, o.i); if (o.x) Object.assign(j.x ||= {}, o.x); }
+    else if (name === 'spells.json' && o.spells) { for (const p of o.spells) { const t = j.spells.find(x => x.id === p.id); if (t) Object.assign(t, p); } }
+    else if (name === 'ach.json' && o.stages) { for (const p of o.stages) { const a = j.ach.find(x => x.id === p.id); if (a && a.st[p.k]) Object.assign(a.st[p.k], p.set); } }
+    else if (name === 'notice.json' && o.regular) { for (const p of o.regular) { const e = j.regular.find(x => x.n === p.n); if (e) e.d += ' ' + p.add; } }
+  }
+  if (name === 'items.json') {   // 조합 번호 다시 잇기 (겹친 조합 포함)
+    const byId = new Map(j.items.map(x => [x.id, x]));
+    for (const x of j.items) { delete x.cr; delete x.mt; }
+    j.recipes.forEach((r, k) => { for (const [i] of r.s) { const x = byId.get(i); if (x) (x.cr ||= []).push(k); } for (const [i] of r.c) { const x = byId.get(i); if (x && !(x.mt || []).includes(k)) (x.mt ||= []).push(k); } });
+  }
+  return j;
+}
+const load = name => cache[name] || (cache[name] = fetch('data/' + name).then(r => { if (!r.ok) throw new Error(name); return r.json(); }).then(j => overlay(name, j)));
+function kn(v) {   // 10만 이상 = 만/억/조 묶음 (게임 글자와 같은 규칙)
+  v = Math.max(0, Math.floor(v));
+  if (v < 100000) return fmt(v);
+  let s = ''; for (const [u, t] of [[1e12, '조'], [1e8, '억'], [1e4, '만'], [1, '']]) { const q = Math.floor(v / u); v -= q * u; if (q) s += q + t; }
+  return s;
+}
+function debounce(fn, ms) { let t; return () => { clearTimeout(t); t = setTimeout(fn, ms); }; }
+function fill(id, pairs) { const s = $(id); for (const [v, l] of pairs) { const o = document.createElement('option'); o.value = v; o.textContent = l; s.appendChild(o); } }
+
+/* ---------- 가상 목록 ---------- */
+function VList(el, rowH, cols, render, onPick) {
+  const space = document.createElement('div'); space.className = 'vspace'; el.appendChild(space);
+  const st = { rows: [], sel: null }; let raf = 0;
+  function draw() {
+    raf = 0;
+    const top = el.scrollTop, h = el.clientHeight || 600;
+    const a = Math.max(0, Math.floor(top / rowH) - 6), b = Math.min(st.rows.length, Math.ceil((top + h) / rowH) + 6);
+    let html = '';
+    for (let i = a; i < b; i++) { const r = st.rows[i]; html += `<button type="button" class="row" data-i="${i}" style="top:${i * rowH}px;height:${rowH}px;grid-template-columns:${cols}" aria-selected="${r === st.sel}">${render(r)}</button>`; }
+    space.innerHTML = html || (st.rows.length ? '' : '<div class="empty">조건에 맞는 항목이 없습니다. 검색어나 거르기를 줄여 보세요.</div>');
+  }
+  el.addEventListener('scroll', () => { if (!raf) raf = requestAnimationFrame(draw); }, { passive: true });
+  window.addEventListener('resize', () => { if (!raf) raf = requestAnimationFrame(draw); });
+  space.addEventListener('click', e => { const b = e.target.closest('.row'); if (!b) return; st.sel = st.rows[+b.dataset.i]; draw(); onPick(st.sel); });
+  return {
+    set(rows) { st.rows = rows; space.style.height = Math.max(rows.length * rowH, 80) + 'px'; el.scrollTop = 0; draw(); },
+    select(r) { st.sel = r; const i = st.rows.indexOf(r); if (i >= 0) el.scrollTop = Math.max(0, i * rowH - rowH * 2); draw(); },
+    rows: () => st.rows,
+  };
+}
+function openDetail(id, html) {
+  const d = $(id);
+  d.innerHTML = `<button type="button" class="closer" data-close>닫기</button>` + html;
+  d.classList.add('open'); d.scrollTop = 0;
+  d.classList.remove('flash'); void d.offsetWidth; d.classList.add('flash');
+}
+const placeholder = what => `<div class="placeholder">목록에서 <b>${what}</b>을(를) 고르면 자세한 내용이 여기에 나옵니다.</div>`;
+document.addEventListener('click', e => {
+  const c = e.target.closest('[data-close]'); if (c) c.parentElement.classList.remove('open');
+});
+
+/* ---------- 이름·위치 ---------- */
+let N = null;
+let ART = { icon: {}, wear: {} };
+function artHtml(kind, id, max) {   // 그림 묶음에서 한 칸 (kind = icon / wear)
+  const a = ART[kind][id]; if (!a) return '';
+  const [k, x, y, w, h] = a; const s = max && Math.max(w, h) > max ? max / Math.max(w, h) : 1;
+  return `<span class="sprite" style="width:${Math.round(w * s)}px;height:${Math.round(h * s)}px;background-image:url(img/${kind}/sheet${k}.png);background-position:-${x * s}px -${y * s}px;background-size:${1024 * s}px auto"></span>`;
+}
+const itemLink = (id, extra) => N.i[id] ? `<a class="chip" href="#item-${id}">${artHtml('icon', id, 22)}${esc(N.i[id])}${extra ? ' ' + extra : ''}</a>`
+  : `<span class="chip mute">${esc((N.x && N.x[id]) || '')}${extra ? ' ' + extra : ''}</span>`;
+const mobLink = id => `<a class="chip" href="#mob-${id}">${esc(N.m[id] || '#' + id)}</a>`;
+const npcLink = id => `<a class="chip" href="#npc-${id}">${esc(N.p[id] || 'NPC')}</a>`;
+function npcWhere(id) {
+  const w = N.w[id]; if (!w || !w.length) return '';
+  return w.slice(0, 2).map(([m, x, y]) => `<span class="sub">${esc(m)} (${x}, ${y})</span>`).join(' · ') + (w.length > 2 ? ' <span class="sub">외</span>' : '');
+}
+
+/* ---------- 탭 (2026-10-31: 공지사항 탭을 없애고 게임정보 아래 탭을 맨 위로 올림. 옛 #notice → 첫 탭, #event → 도움말) ---------- */
+const TABS = ['items', 'recipes', 'spells', 'jobs', 'world', 'quests', 'ach', 'help', 'calc'];
+const OLD_TAB = { notice: 'items', event: 'help', info: 'items', update: 'items' };   // 2026-11-04 옛 탭 주소
+const inited = {};
+async function show(tab, key) {
+  tab = OLD_TAB[tab] || tab;
+  if (!TABS.includes(tab)) tab = TABS[0];
+  document.querySelectorAll('[data-big]').forEach(a => a.setAttribute('aria-current', a.dataset.big === tab ? 'page' : 'false'));
+  const cur = document.querySelector(`[data-big="${tab}"]`); if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  document.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== tab; });
+  if (!N) { N = await load('names.json'); try { ART = await load('art.json'); } catch (e) { /* 그림 없이 */ } }
+  if (!inited[tab]) { inited[tab] = INIT[tab](); }
+  await inited[tab];
+  if (key != null && PICK[tab]) PICK[tab](key);
+  try { localStorage.setItem('baram-dogam-tab', tab); } catch (e) { /* 저장 못 해도 됨 */ }
+}
+const DEEP = { item: 'items', recipe: 'recipes', spell: 'spells', mob: 'world', map: 'world', npc: 'world', quest: 'quests', ach: 'ach' };
+/* 게임 안 WebView 로 열렸을 때 (#msw 또는 #msw230 = 배율 2.30): 게임이 픽셀을 2배로 그리므로(PixelPerUnit 200) 글자를 그 배율로 키워 선명하게 (2026-11-01) */
+/* 2026-11-04 사용자 "인게임도감 검색하려고하는데 키보드입력이안먹어": MSW WebView 는 키보드 입력을 페이지로 넘기는 기능이 문서에 없다.
+   게임 창 아래 줄의 게임 입력 칸에서 Enter 하면 게임이 주소 끝을 #msw200~q=<검색어>~<번호> 로 바꾸고, 페이지는 그 검색어를 지금 탭 검색 칸에 넣는다 (route). */
+/* 2026-11-04 고침: 아티팩트는 # 뒤에 영문·숫자·. _ ~ - 만 넘겨 '~q=%..' 가 버려짐 → 게임은 검색어를 UTF-8 16진수로 '~qx<HEX>~<번호>' 를 보냄 (예전 '~q=' 도 읽음) */
+const MSW_RE = /^msw(\d{3})?(?:~q(?:=([^~]*)|x([0-9A-Fa-f]*))(?:~\d+)?)?$/;
+function mswHexText(h) {
+  try {
+    const b = new Uint8Array((h.match(/../g) || []).map(x => parseInt(x, 16)));
+    return new TextDecoder('utf-8').decode(b);
+  } catch (e) { return ''; }
+}
+const MSW_ZOOM = (() => {
+  const m = MSW_RE.exec(location.hash.slice(1));
+  let z = m ? (m[1] ? Number(m[1]) / 100 : 2) : 0;
+  try { if (z) sessionStorage.setItem('baram-dogam-msw', String(z)); else z = Number(sessionStorage.getItem('baram-dogam-msw')) || 0; } catch (e) { /* 저장 못 해도 됨 */ }
+  return z;
+})();
+if (MSW_ZOOM >= 1 && MSW_ZOOM <= 4) document.documentElement.style.zoom = String(MSW_ZOOM);
+/* 2026-11-19 사용자 "도감 웹버전을위해 검색기능 다시 만들어": 검색 칸은 게임 안 창(MSW WebView, 키보드 입력이 안 됨)에서만 숨긴다 (11-15 "이 검색탭 없애").
+   일반 브라우저로 열면(#msw 없음) 각 탭 맨 위 검색 칸을 다시 보인다. 게임 안 창은 지금처럼 아래 게임 입력 칸 + '검색어 [지우기]' 줄. */
+if (!MSW_ZOOM) {
+  document.querySelectorAll('input[type=search][id$="-q"]').forEach(i => {
+    i.hidden = false;
+    const tb = i.closest('.toolbar');
+    if (tb && tb.hidden) tb.hidden = false;
+  });
+}
+/* 게임 안 WebView 휠 (2026-11-02, 사용자 "스크롤바가 여러개있으면 안에있는 스크롤바는 작동을안하는데"):
+   MSW WebView 는 휠을 문서 전체 스크롤로만 넘겨 안쪽 목록·상세 칸이 굴러가지 않는다.
+   → 본문을 화면 고정 칸(#mswScroll)으로 옮기고, 문서 스크롤은 휠 감지용으로만 쓴다(직전 위치와의 차이만 넘기고, 끝에 가까울 때만 가운데 MID 로 옮김 — 2026-11-03).
+   굴린 양은 커서 아래에서 그 방향으로 더 굴릴 수 있는 가장 안쪽 칸에, 없으면 본문 칸에 넘긴다. 일반 브라우저(#msw 없음)는 그대로. */
+function mswWheelRelay() {
+  // 2026-11-03: 바깥 문서를 매번 MID 로 되돌리지 않고 직전 위치와의 차이만 넘김 (MSW 가 기억한 위치에 더하는 방식·부드러운 스크롤에서도 휠이 씹히지 않게).
+  //   끝에서 EDGE 안쪽으로 오면 그때만 가운데로 옮김.
+  const MID = 400000, EDGE = 60000;
+  const box = document.createElement('div');
+  box.id = 'mswScroll';
+  box.style.cssText = 'position:fixed;inset:0;overflow:auto;overscroll-behavior:contain;background:' + getComputedStyle(document.body).backgroundColor;
+  while (document.body.firstChild) box.appendChild(document.body.firstChild);
+  const pad = document.createElement('div');
+  pad.style.cssText = 'height:' + (MID * 2) + 'px;width:1px;pointer-events:none';
+  document.body.append(pad, box);
+  // 2026-11-03 사용자 "인게임도감의 스크롤바를 만지면 그후에 스크롤이 안되거나 내부 분리된 레이아웃의 스클롤링이 안되는 등의 문제가있어" (dogam_scroll):
+  //   (1) 휠 감지용 바깥 문서(높이 MID*2)의 스크롤바가 화면 오른쪽 끝, 본문 칸 스크롤바 바로 옆에 하나 더 보였다.
+  //       이 '가짜' 스크롤바의 손잡이는 1px 이 천 px 넘게 움직여, 잡거나 홈을 누르면 큰 이동량이 커서 아래 칸으로 넘어가
+  //       목록·상세 칸이 맨 위/맨 끝으로 튀고, 끝 근처에서는 MID 되돌리기와 서로 다툰다 → 바깥 문서 스크롤바는 숨긴다 (스크롤 자체는 그대로 됨).
+  const hideRootBar = document.createElement('style');
+  hideRootBar.textContent = 'html{scrollbar-width:none}html::-webkit-scrollbar{display:none;width:0;height:0}';
+  document.head.appendChild(hideRootBar);
+  // 2026-11-04 사용자 "아랫부분이 짤려보여서 스크롤 최대로 내려도 밑에 있는 정보가안보여":
+  //   html 에 CSS zoom(2배)을 건 상태에서 100vh 는 '확대 전 화면 높이'로 계산된 뒤 다시 2배가 되어, 목록(.vlist 100vh-250px)·
+  //   상세 칸(.detail 100vh-110px, 위에 붙어 있음)이 실제 보이는 높이의 거의 2배가 된다 → 상세 칸 아래쪽은 끝까지 굴려도 화면 밖.
+  //   → 화면 고정 칸(#mswScroll)의 실제 높이(확대 후 CSS px)를 --mvh 로 넣고 그 값으로 높이를 다시 잡는다.
+  const fitH = document.createElement('style');
+  fitH.textContent = '.vlist{height:clamp(160px,calc(var(--mvh) - 250px),1400px)}.detail{max-height:calc(var(--mvh) - 110px)}'
+    + '@media (max-width:900px){.detail{max-height:calc(var(--mvh) * .78)}}';
+  document.head.appendChild(fitH);
+  // 2026-11-04 Maker 확인: 맵&몬스터 탭은 태그 줄이 두 줄 더 있어 위쪽 고정값 250px 로는 목록 아래가 잘림
+  //   → 보이는 목록마다 실제 시작 위치(offsetTop, #mswScroll 기준)를 재서 화면 높이에 맞춤. 탭·태그 줄이 바뀌어도 0.5초마다 다시 맞춤
+  const fitList = () => {
+    const H = box.clientHeight;
+    if (H <= 0) return;
+    for (const v of document.querySelectorAll('.vlist')) {
+      if (!v.offsetParent) continue;
+      let top = 0;
+      for (let e = v; e && e !== box; e = e.offsetParent) top += e.offsetTop;
+      const h = Math.max(160, Math.min(1400, H - top - 14));
+      if (v.style.height !== h + 'px') v.style.height = h + 'px';
+    }
+  };
+  setInterval(fitList, 500);
+  const fit = () => { if (box.clientHeight > 0) document.documentElement.style.setProperty('--mvh', box.clientHeight + 'px'); fitList(); };
+  fit();
+  window.addEventListener('resize', fit);
+  //   (2) 커서 아래 요소를 pointermove·mouseover 로만 기억해, 스크롤바를 끄는 동안(이벤트가 오지 않음)이나 가상 목록이 줄을 다시 그린 뒤
+  //       기억한 요소가 문서에서 빠지면(연결 끊김) 휠이 안쪽 칸 대신 본문 칸으로 가거나 끝에 닿은 칸에서 멈출 수 있다.
+  //       → 누름·뗌에서도 기억하고, 커서 좌표도 함께 기억해 요소가 빠졌으면 그 좌표의 요소를 다시 찾는다.
+  let last = null, lastBox = null, lastX = -1, lastY0 = -1;
+  // 2026-11-05 사용자 "목록 칸만 안 됨": 목록(VList)은 굴릴 때마다 줄을 새로 그려 기억한 줄 요소가 빠지고, CSS zoom 때문에 좌표로 다시 찾으면 어긋난다
+  //   → 커서 아래 요소와 함께 그 요소를 품은 가장 가까운 스크롤 칸(목록 칸은 다시 그려지지 않음)도 기억한다.
+  const scrollBoxOf = el => {
+    for (let x = el instanceof Element ? el : null; x && x !== box; x = x.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(x).overflowY)) return x;
+    }
+    return null;
+  };
+  const track = e => {
+    if (e.target !== last) { last = e.target; lastBox = scrollBoxOf(last); }
+    if (typeof e.clientX === 'number') { lastX = e.clientX; lastY0 = e.clientY; }
+  };
+  for (const t of ['pointermove', 'mouseover', 'pointerdown', 'pointerup', 'mouseup']) document.addEventListener(t, track, { passive: true, capture: true });
+  const under = () => {
+    if (last instanceof Element && last.isConnected) return last;
+    if (lastBox instanceof Element && lastBox.isConnected) return lastBox;
+    const hit = lastX >= 0 ? document.elementFromPoint(lastX, lastY0) : null;
+    return hit && box.contains(hit) ? hit : null;
+  };
+  const canScroll = (el, dy) => {
+    if (!/(auto|scroll)/.test(getComputedStyle(el).overflowY) || el.scrollHeight <= el.clientHeight + 1) return false;
+    return dy > 0 ? el.scrollTop + el.clientHeight < el.scrollHeight - 1 : el.scrollTop > 0;
+  };
+  // 휠 직접 처리 (2026-11-05 사용자 "스크롤바를 클릭한 순간부터 휠 안먹혀"): WebView 기본 스크롤에 맡기지 않고 wheel 이벤트에서 직접 굴림.
+  //   대상 = 이벤트 대상(없으면 기억한 커서 아래)에서 그 방향으로 더 굴릴 수 있는 가장 안쪽 칸, 없으면 본문 칸. 줄 단위(deltaMode 1)·쪽 단위(2)도 px 로
+  document.addEventListener('wheel', e => {
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 40; else if (e.deltaMode === 2) dy *= box.clientHeight;
+    if (!dy) return;
+    let el = (e.target instanceof Element && box.contains(e.target)) ? e.target : under();
+    while (el && el !== box && !canScroll(el, dy)) el = el.parentElement;
+    (el || box).scrollTop += dy;
+    e.preventDefault();
+  }, { capture: true, passive: false });
+  window.scrollTo(0, MID);
+  let lastY = window.scrollY;
+  window.addEventListener('scroll', () => {
+    const y = window.scrollY;
+    const dy = y - lastY;
+    lastY = y;
+    if (dy === 0) return;
+    if (y < EDGE || y > MID * 2 - EDGE) { window.scrollTo(0, MID); lastY = window.scrollY; }
+    let el = under();
+    while (el && el !== box && !canScroll(el, dy)) el = el.parentElement;
+    (el || box).scrollTop += dy;
+  }, { passive: true });
+}
+if (MSW_ZOOM) mswWheelRelay();
+/* 2026-11-08 사용자 "도감에 저 장비 드롭다운 누르려고하면 반응이없는데": 게임 안 창(MSW WebView)에서는 기본 고르기 목록(select·datalist)이 열리지 않는다.
+   → 페이지의 모든 select 를 페이지 안 목록(단추 + 찾기 칸 + 스크롤 목록)으로 대신 그린다. 원래 select 는 숨겨 두고 값·input/change 이벤트를 그대로 써서 기존 코드는 바꾸지 않는다.
+   목록 칸은 본문 안(#mswScroll 안)에 놓이므로 게임 안 휠 전달(mswWheelRelay)이 커서 아래 목록을 그대로 굴린다. */
+(function customSelects() {
+  const st = document.createElement('style');
+  st.textContent = '.csel{position:relative;display:block;min-width:0}'
+    + '.csel>select{position:absolute!important;opacity:0;pointer-events:none;width:1px!important;height:1px;left:0;top:0;padding:0!important;border:0!important}'
+    + '.csel-btn{display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-width:0;padding:7px 8px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);color:var(--ink);cursor:pointer;text-align:left;font:inherit;font-size:14px}'
+    + '.fg .csel-btn,.fl .csel-btn{padding:6px 8px;border-radius:4px;background:var(--bg)}'
+    + '.csel-btn span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}'
+    + '.csel-btn::after{content:"▾";color:var(--muted);flex:0 0 auto}'
+    + '.csel-pan{position:absolute;left:0;top:calc(100% + 2px);z-index:5;min-width:100%;width:max-content;max-width:min(340px,86vw);background:var(--surface);border:1px solid var(--line);border-radius:var(--r);box-shadow:0 6px 20px rgba(0,0,0,.25);display:grid}'
+    + '.csel-pan input{margin:6px;padding:5px 7px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--ink);min-width:0;font:inherit;font-size:13px}'
+    + '.csel-list{max-height:260px;overflow-y:auto;overscroll-behavior:contain;padding-bottom:4px}'
+    + '.csel-opt{display:block;width:100%;text-align:left;border:0;background:transparent;padding:5px 10px;cursor:pointer;font:inherit;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+    + '.csel-opt:hover,.csel-opt.on{background:var(--sel)}'
+    + '.csel-pan input.csel-q{font-size:16px}.csel-opt[hidden]{display:none}.csel-opt.act{outline:2px solid var(--gold);outline-offset:-2px}'
+    + '.csel.msw-csel>.csel-btn{outline:3px solid var(--gold);outline-offset:1px}';
+  document.head.appendChild(st);
+  let open = null;
+  const close = () => { if (open) { open.pan.remove(); open = null; } };
+  const label = sel => { const o = sel.options[sel.selectedIndex]; return o ? o.textContent : ''; };
+  function enhance(sel) {
+    if (sel._cs || !sel.parentNode) return;
+    const wrap = document.createElement('span');
+    wrap.className = 'csel';
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    sel.tabIndex = -1;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'csel-btn';
+    if (sel.getAttribute('aria-label')) btn.setAttribute('aria-label', sel.getAttribute('aria-label'));
+    btn.innerHTML = '<span></span>';
+    wrap.appendChild(btn);
+    const sync = () => { const t = label(sel); if (btn.firstChild.textContent !== t) btn.firstChild.textContent = t; if (wrap.hidden !== sel.hidden) { wrap.hidden = sel.hidden; if (sel.hidden && open && open.sel === sel) close(); } };   // 2026-12-06 "도감에 빨간박스부분 작동안한대": 숨긴 선택 상자(몬스터 화면의 지역)는 단추도 숨김
+    sel._cs = { sync };
+    sync();
+    new MutationObserver(sync).observe(sel, { childList: true, subtree: true });
+    sel.addEventListener('change', sync);
+    btn.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      if (open && open.sel === sel) { close(); return; }
+      close();
+      const pan = document.createElement('div');
+      pan.className = 'csel-pan';
+      // 2026-11-15 사용자 "이 검색탭 없애": 목록 위 '찾기' 칸 없앰 (목록만)
+      const list = document.createElement('div');
+      list.className = 'csel-list';
+      pan.append(list);
+      wrap.appendChild(pan);
+      list.innerHTML = [...sel.options].map((o, i) =>
+        `<button type="button" class="csel-opt${i === sel.selectedIndex ? ' on' : ''}" data-i="${i}">${esc(o.textContent)}</button>`).join('');
+      pan.addEventListener('click', e2 => {
+        e2.preventDefault(); e2.stopPropagation();
+        const b = e2.target.closest('.csel-opt');
+        if (!b) return;
+        sel.selectedIndex = +b.dataset.i;
+        close(); sync();
+        sel.dispatchEvent(new Event('input', { bubbles: true }));
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      open = { sel, pan };
+      const cur = list.querySelector('.on');
+      if (cur) list.scrollTop = Math.max(0, cur.offsetTop - 80);
+      // 지시원문: "입력으로도 선택이 가능하면 좋겠습니다! … 아니면 적어도 가나다 순 정렬이라도"
+      if (!MSW_ZOOM && sel.closest('[data-panel="calc"]') && sel.options.length > 8) {
+        const q = document.createElement('input');
+        q.type = 'search'; q.className = 'csel-q'; q.placeholder = '이름 입력'; q.setAttribute('aria-label', '목록에서 찾을 이름');
+        pan.insertBefore(q, list);
+        const vis = () => [...list.querySelectorAll('.csel-opt')].filter(b => !b.hidden);
+        const act = b => { list.querySelectorAll('.csel-opt.act').forEach(x => x.classList.remove('act')); if (b) { b.classList.add('act'); b.scrollIntoView({ block: 'nearest' }); } };
+        q.addEventListener('input', () => {
+          const t = q.value.trim().toLowerCase().replace(/\s+/g, '');
+          list.querySelectorAll('.csel-opt').forEach(b => { b.hidden = !!t && !b.textContent.toLowerCase().replace(/\s+/g, '').includes(t); });
+          act(t ? vis()[0] : null);
+        });
+        q.addEventListener('keydown', e3 => {
+          const v = vis(), a = list.querySelector('.csel-opt.act'), k = v.indexOf(a);
+          if (e3.key === 'ArrowDown' || e3.key === 'ArrowUp') { e3.preventDefault(); act(v[Math.min(v.length - 1, Math.max(0, k + (e3.key === 'ArrowDown' ? 1 : -1)))]); }
+          else if (e3.key === 'Enter') { e3.preventDefault(); const b = a || v[0]; if (b) { b.click(); btn.focus(); } }
+        });
+        q.focus();
+      }
+    });
+  }
+  document.addEventListener('click', e => { if (open && !open.pan.contains(e.target)) close(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { const f = open.pan.contains(document.activeElement) && open.sel.parentNode.querySelector('.csel-btn'); close(); if (f) f.focus(); e.stopPropagation(); } }, true);
+  const scan = root => root.querySelectorAll('select').forEach(enhance);
+  scan(document);
+  new MutationObserver(ms => ms.forEach(m => m.addedNodes.forEach(n => {
+    if (n.nodeType !== 1) return;
+    if (n.tagName === 'SELECT') enhance(n); else if (n.querySelector('select')) scan(n);
+  }))).observe(document.documentElement, { childList: true, subtree: true });
+  setInterval(() => document.querySelectorAll('.csel>select').forEach(s => s._cs && s._cs.sync()), 400);   // 코드가 value 만 바꾼 경우(목검 기본값 등)
+})();
+const SEARCH_TABS = ['items', 'recipes', 'spells', 'world', 'quests', 'ach'];
+async function mswSearch(raw) {
+  // 게임 입력 칸 검색어 (2026-11-04): 지금 탭에 검색 칸이 없으면(도움말·계산기) 아이템 탭에서 찾는다
+  let q = raw;
+  try { q = decodeURIComponent(raw); } catch (e) { /* 그대로 */ }
+  const curA = document.querySelector('[data-big][aria-current="page"]');
+  let tab = curA ? curA.dataset.big : '';
+  if (!tab) { try { tab = localStorage.getItem('baram-dogam-tab') || ''; } catch (e) { tab = ''; } }
+  // 2026-11-15 사용자 "아래 게임 칸으로 입력": 게임 안 창은 키보드가 안 들어가므로(MSW WebView), 계산기 탭이면 게임 칸 값을 마지막으로 누른 계산기 숫자 칸에 넣는다
+  if (tab === 'calc') {
+    await show('calc');
+    if (window.mswCalcInput) window.mswCalcInput(q);
+    return;
+  }
+  if (!SEARCH_TABS.includes(tab)) tab = 'items';
+  await show(tab);
+  // 2026-11-15 사용자 "탭에 따라 둘 다": 계산기 밖 탭에서는 게임 칸 값으로 그 탭을 검색한다. 검색 칸은 숨겼으므로(사용자 "이 검색탭 없애")
+  //   목록 위에 '검색어: ○○ [지우기]' 줄을 보여 준다
+  const inp = document.getElementById(tab + '-q');
+  if (!inp) return;
+  inp.value = q;
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  mswQueryChip(tab, q);
+}
+function mswQueryChip(tab, q) {
+  if (!document.getElementById('msw-q-style')) {
+    const st = document.createElement('style');
+    st.id = 'msw-q-style';
+    st.textContent = '.msw-q{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:2px 0 6px;font-size:13px}.msw-q b{font-weight:600}';
+    document.head.appendChild(st);
+  }
+  const panel = document.querySelector(`[data-panel="${tab}"]`);
+  const count = document.getElementById(tab + '-count');
+  if (!panel || !count) return;
+  let bar = panel.querySelector('.msw-q');
+  if (!q) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.className = 'msw-q';
+    count.parentNode.insertBefore(bar, count);
+  }
+  bar.innerHTML = `<span>검색어: <b>${esc(q)}</b></span><button type="button" class="chip">지우기</button>`;
+  bar.querySelector('button').addEventListener('click', () => {
+    const inp = document.getElementById(tab + '-q');
+    if (inp) { inp.value = ''; inp.dispatchEvent(new Event('input', { bubbles: true })); }
+    bar.remove();
+  });
+}
+function route() {
+  const h0 = location.hash.slice(1);
+  const mq = MSW_RE.exec(h0);
+  if (mq && mq[3] !== undefined) { mswSearch(encodeURIComponent(mswHexText(mq[3]))); return; }
+  if (mq && mq[2] !== undefined) { mswSearch(mq[2]); return; }
+  const h = mq ? '' : h0;
+  const m = /^([a-z]+)-(\d+)$/.exec(h);
+  if (m && DEEP[m[1]]) { show(DEEP[m[1]], m[1] + ':' + m[2]); return; }
+  let t = h;
+  if (!t) { try { t = localStorage.getItem('baram-dogam-tab') || TABS[0]; } catch (e) { t = TABS[0]; } }
+  show(t);
+}
+window.addEventListener('hashchange', route);
+const INIT = {}, PICK = {};
+
+/* ---------- 도움말 ---------- */
+function secHtml(s) {
+  return (s.h ? `<h4>${esc(s.h)}</h4>` : '') + '<ul>' + s.items.map(it => it.p && !it.sub.length ? `<li style="list-style:none;margin-left:-20px">${md(it.t)}</li>` : `<li>${md(it.t)}${it.sub.length ? '<ul>' + it.sub.map(x => `<li>${md(x)}</li>`).join('') + '</ul>' : ''}</li>`).join('') + '</ul>';
+}
+INIT.help = async () => {   // 옛 공지·이벤트 탭의 안내 (게임 소개·테스트 안내·도감 이용 안내·늘 열리는 행사·행사 일정)
+  const d = await load('notice.json');
+  const kst = new Date(Date.now() + 9 * 36e5).toISOString().slice(0, 10);
+  const today = new Date(kst + 'T00:00:00');
+  const dd = s => Math.round((new Date(s + 'T00:00:00') - today) / 864e5);
+  const ev = d.events.map(e => {
+    const a = dd(e.s), b = dd(e.e);
+    const st = a <= 0 && b >= 0 ? '<span class="chip ok">진행 중</span>' : b < 0 ? '<span class="chip mute">종료</span>' : `<span class="chip">D-${a}</span>`;
+    return `<article class="card ev"><div class="chips">${st}<span class="chip mute">${esc(e.k)}</span></div><h2>${esc(e.n)}</h2><div class="when">${esc(e.s)} ~ ${esc(e.e)}</div><p>${esc(e.d)}</p></article>`;
+  }).join('');
+  const rg = d.regular.map(e => `<article class="card ev"><div class="chips"><span class="chip gold">${esc(e.k)}</span></div><h2>${esc(e.n)}</h2><div class="when">${esc(e.w)}</div><p>${esc(e.d)}</p></article>`).join('');
+  const intro = d.notices.map(n => `<article class="card"><h2>${esc(n.t)}</h2>${n.b.map(p => `<p>${esc(p)}</p>`).join('')}</article>`).join('');
+  $('help-body').innerHTML = `<div class="doc">${intro}<article class="card"><h2>도감 이용 안내</h2><p>위쪽 탭에서 아이템·조합·마법·맵과 몬스터·퀘스트·업적과 칭호를 찾아볼 수 있고, 대미지 계산기에서 내 캐릭터의 피해를 미리 계산해 볼 수 있습니다.</p><p>항목 이름을 누르면 그 항목으로 바로 이동합니다.</p><p><span class="chip bad">비활성</span> 표시와 취소선은 현재 게임에서 이용할 수 없는 콘텐츠입니다.</p></article></div>
+    <h2 class="secth">늘 열리는 행사</h2><div class="evgrid">${rg}</div>${nambukHtml(d.nambuk)}${bingoHtml(d.bingo)}
+    <h2 class="secth">행사 일정</h2><p class="sub" style="margin:0 0 8px">${esc(d.today)} 기준으로 가까운 순서입니다. 명절 행사는 세시마을에서 명절 당일 앞뒤 3일씩 열립니다.</p><div class="evgrid">${ev}</div>`;
+};
+/* ---------- 직업: 차수별 승급 기준 (data/jobs.json = 게임 BaramPromotionTable 승급 기준 + BaramExpTradeTable 영혼사 교환 비용으로 계산한 누적 경험치) ---------- */
+function eokJo(v) {   // 경험치 줄임: 조·억·만 단위, 단위 사이 띄어쓰기 (예: 1조 2,400억)
+  v = Math.max(0, Math.floor(v));
+  if (v < 10000) return fmt(v);
+  const out = [];
+  for (const [u, t] of [[1e12, '조'], [1e8, '억'], [1e4, '만']]) { const q = Math.floor(v / u); v -= q * u; if (q) out.push(fmt(q) + t); }
+  if (v) out.push(fmt(v));
+  return out.join(' ');
+}
+INIT.jobs = async () => {
+  const d = await load('jobs.json');
+  const card = c => {
+    const head = `<tr><th>차수</th><th>명칭</th><th class="n">기준 체력</th>${c.mp ? '<th class="n">기준 마력</th>' : ''}<th class="n">승급 필요 경험치</th><th class="n">0부터 누적</th></tr>`;
+    const rows = c.rows.map((r, i) => { const need = r.x - (i > 0 ? c.rows[i - 1].x : 0); return `<tr><td>${r.t}차</td><td>${esc(r.n)}</td><td class="n">${fmt(r.hp)}</td>${c.mp ? `<td class="n">${fmt(r.mp)}</td>` : ''}<td class="n xp"><b>${eokJo(need)}</b></td><td class="n xp">${eokJo(r.x)}</td></tr>`; }).join('');
+    return `<article class="jobcard"><h3><span class="hj" aria-hidden="true">${esc(c.h)}</span>${esc(c.n)} 승급</h3><div class="jobtbl"><table>${head}${rows}</table></div><div class="joblink"><a class="chip" href="#spells" data-jobsp="${esc(c.n)}">${esc(c.n)} 마법 보기</a><a class="chip" href="#items" data-jobit="${esc(c.n)}">${esc(c.n)} 아이템 보기</a></div></article>`;
+  };
+  $('jobs-body').addEventListener('click', async e => {   // 마법·아이템 탭으로 옮기고 그 탭의 직업 거르기를 그 직업으로
+    const a = e.target.closest('[data-jobsp],[data-jobit]'); if (!a) return;
+    e.preventDefault();
+    const tab = a.dataset.jobsp ? 'spells' : 'items';
+    try { history.pushState(null, '', '#' + tab); } catch (err) { /* 주소만 못 바꿈 */ }
+    await show(tab);
+    if (tab === 'spells') {
+      const b = document.querySelector(`#spells-cat [data-sc="${a.dataset.jobsp}"]`);
+      if (b) b.click();
+    } else {
+      const s = $('items-c'); s.value = a.dataset.jobit;
+      s.dispatchEvent(new Event('change', { bubbles: true }));
+      if (s._cs) s._cs.sync();
+    }
+    window.scrollTo(0, 0);
+  });
+  $('jobs-body').innerHTML = `<h2 class="secth">차수별 승급 기준</h2>
+    <p class="sub" style="margin:0 0 4px">직업별 1·2·3·4차 승급 명칭과 승급에 필요한 기준 체력·마력을 정리한 표입니다.</p>
+    <p class="sub" style="margin:0 0 12px"><b>승급 필요 경험치</b>는 바로 앞 차수의 기준 체력·마력에서 이번 차수의 기준 체력·마력까지 영혼사에서 올릴 때 필요한 경험치입니다. 1차는 0부터 계산합니다. <b>0부터 누적</b>은 체력·마력 0에서 이번 차수 기준까지 필요한 경험치의 합계입니다.</p>
+    <div class="jobgrid">${d.classes.map(card).join('')}</div>`;
+};
+PICK.jobs = null;
+function nambukHtml(nb) {   // 2026-11-20 남북무한대전 보상 목록 (notice.json nambuk: 공적교환 상품·교환 비율·대전 보상·수수께끼상자 내용, 확률 없음)
+  if (!nb) return '';
+  const P = L => (L || []).map(p => `<p>${esc(p)}</p>`).join('');
+  const cnt = n => n > 1 ? '×' + n : '';
+  const one = e => e[0] === 'G' ? `<span class="chip gold">금전 ${kn(e[1])}전</span>` : e[0] === 'R' ? '' : itemLink(e[0], cnt(e[1]));
+  const grp = e => e[0] === 'R' ? `<p class="sub" style="margin:6px 0 2px">다음 중 1개${e[2] > 1 ? ' (' + e[2] + '개)' : ''}</p><div class="chips">${e[1].map(i => itemLink(i, '')).join('')}</div>` : '';
+  const shop = (nb.shop || []).map(([i, p, q]) => `<div class="chips">${itemLink(i, cnt(q))}<span class="chip mute">공적 ${fmt(p)}점</span></div>`).join('');
+  const ex = (nb.ex || []).map(([k, v]) => `<p><b>${esc(k)}</b> · ${esc(v)}</p>`).join('');
+  const b = nb.box || { tiers: [] };
+  const tiers = b.tiers.map(t => `<h4>${esc(t.g)} 등급</h4><div class="chips">${t.r.map(one).join('')}</div>${t.r.map(grp).join('')}`).join('');
+  return `<h2 class="secth">${esc(nb.t)}</h2><div class="doc">
+    <article class="card"><h2>공적</h2>${P(nb.p)}</article>
+    <article class="card"><h2>대전 보상</h2>${P(nb.war)}</article>
+    <article class="card"><h2>공적교환</h2><h4>상품교환</h4>${shop}<h4>경험치·금전 교환</h4>${ex}</article>
+    <article class="card"><h2>${esc(N.i[b.id] || '무한대전수수께끼상자')}</h2><div class="chips">${itemLink(b.id, '')}</div>${P(b.p)}${tiers}</article></div>`;
+}
+
+function bingoHtml(bg) {   // 지시원문: "우리 빙고이벤트 보상들을 도감에 적어줘 남북대전 보상목록처럼.  확률은 표시하지마"
+  if (!bg) return '';
+  const cnt = n => n > 1 ? '×' + n : '';
+  const one = e => e[0] === 'R' ? '' : itemLink(e[0], cnt(e[1]));
+  const grp = e => e[0] === 'R' ? `<p class="sub" style="margin:6px 0 2px">다음 중 1개</p><div class="chips">${e[1].map(i => itemLink(i, '')).join('')}</div>` : '';
+  const tiers = (bg.tiers || []).map(t => `<h4>${esc(t.g)}</h4><div class="chips">${t.r.map(one).join('')}</div>${t.r.map(grp).join('')}`).join('');
+  return `<h2 class="secth">${esc(bg.t)}</h2><div class="doc"><article class="card"><h2>빙고 상품</h2>${(bg.p || []).map(p => `<p>${esc(p)}</p>`).join('')}${tiers}</article></div>`;
+}
+
+/* ---------- 아이템 ---------- */
+let IT = null, ITEMS = null;
+const CLS = ['평민', '전사', '도적', '주술사', '도사'];
+INIT.items = async () => {
+  const d = await load('items.json'); IT = d; ITEMS = new Map(d.items.map(o => [o.id, o]));
+  for (const o of d.items) {
+    o._h = norm([o.n, o.t, o.e.join(' '), o.d || '', o.q.join(' '), (o.src || []).join(' ')].join(' '));
+    o._lv = +(o.q.find(x => x.startsWith('레벨')) || '0').replace(/\D/g, '') || 0;
+    o._c = (o.q.find(x => x.endsWith('전용') && CLS.includes(x.replace(' 전용', ''))) || '').replace(' 전용', '') || '공용';
+  }
+  fill('items-t', [...new Set(d.items.map(o => o.t))].map(t => [t, t]));
+  const L = VList($('items-list'), 50, '40px minmax(0,1fr) auto', o => `<span style="display:grid;place-items:center">${artHtml('icon', o.id, 36)}</span><span class="nm"><b${OFF('item', o.id)}>${esc(o.n)}</b><span>${esc(o.e.slice(0, 2).join(' · ') || o.d || '')}</span></span><span class="meta">${BG('item', o.id)}<span class="chip mute">${esc(o.t)}</span>${o.mx ? `<span class="chip hide-s">최대 ${o.mx}개</span>` : ''}${o._lv ? `<span class="chip hide-s">Lv${o._lv}</span>` : ''}${o._c !== '공용' ? `<span class="chip hide-s">${o._c}</span>` : ''}</span>`, showItem);
+  const run = () => {
+    const q = norm($('items-q').value), t = $('items-t').value, c = $('items-c').value, ob = $('items-o').value;
+    let rows = d.items.filter(o => (!q || o._h.includes(q)) && (!t || o.t === t) && (!c || o._c === c)
+      && (!ob || o[ob]));
+    const s = $('items-s').value;
+    if (s === 'ko') rows.sort((a, b) => coll.compare(a.n, b.n)); else if (s === 'id') rows.sort((a, b) => a.id - b.id); else if (s === 'lv') rows.sort((a, b) => b._lv - a._lv || a.id - b.id); else if (s === 'mx') rows.sort((a, b) => (b.mx || 1) - (a.mx || 1) || a.id - b.id);
+    $('items-count').textContent = `${fmt(rows.length)} / ${fmt(d.items.length)}개`;
+    L.set(rows);
+  };
+  ['items-t', 'items-c', 'items-o', 'items-s'].forEach(id => $(id).addEventListener('change', run));
+  $('items-q').addEventListener('input', debounce(run, 120));
+  run(); $('items-detail').innerHTML = placeholder('아이템');
+  PICK.items = key => { const o = ITEMS.get(+key.split(':')[1]); if (o) { L.select(o); showItem(o); } };
+};
+function showItem(o) {
+  const parts = [];
+  if (o.e.length) parts.push(`<div><h3>능력치·효과</h3><ul class="lines">${o.e.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
+  if (o.d) parts.push(`<div><h3>설명</h3><p class="pre">${esc(o.d)}</p></div>`);
+  const kv = [];
+  if (o.q.length) kv.push(['착용·사용 조건', o.q.join(', ')]);
+  if (o.du) kv.push(['내구성', fmt(o.du)]);
+  if (o.tr != null) kv.push(['거래', o.tr ? '가능' : '불가']);
+  if (o.rp) kv.push(['수리', o.rp === 'O' ? '가능 (O)' : o.rp === '△' ? '특수 수리만 가능 (△)' : '불가 (X)']);
+  if (o.rp && o.rc != null) kv.push([o.rp === '△' ? '특수 수리비' : '수리비', '내구 1당 ' + (Math.round(o.rc * 100000) / 100000).toLocaleString('ko-KR', { maximumFractionDigits: 5 }) + '전']);
+  if (kv.length) parts.push(`<dl class="kv">${kv.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`);
+  if (o.rp === '△') parts.push(`<p class="sub" style="margin:0">일반 수리는 할 수 없으며, 대장간의 특수 수리로만 고칠 수 있습니다. 특수 수리는 수리비가 일반 수리비의 5배이고, 실패하면 최대 내구도가 줄거나 물건이 부서질 수 있습니다.</p>`);
+  const ob = [];
+  if (o.sh) ob.push(`<div><h3>상점에서 사기</h3><div class="wl">${o.sh.map(([n, p]) => `<div>${npcLink(n)} <span class="num">${fmt(p)}전</span> ${npcWhere(n)}</div>`).join('')}</div></div>`);
+  if (o.dr) ob.push(`<div><h3>떨어뜨리는 몬스터</h3><div class="chips">${o.dr.map(mobLink).join('')}</div></div>`);
+  if (o.cr) ob.push(`<div><h3>조합으로 만들기</h3><div class="chips">${o.cr.map(k => `<a class="chip ok" href="#recipe-${k}">조합법 보기</a>`).join('')}</div></div>`);
+  if (o.src) ob.push(`<div><h3>그 밖의 얻는 방법</h3><ul class="lines">${o.src.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
+  parts.push(`<div><h3>얻는 방법</h3><div style="display:grid;gap:10px">${ob.join('')}</div></div>`);
+  if (o.mt) parts.push(`<div><h3>재료로 쓰이는 조합</h3><div class="chips">${o.mt.slice(0, 40).map(k => { const r = IT.recipes[k]; return `<a class="chip" href="#recipe-${k}">${esc(N.i[r.s[0][0]] || '')}</a>`; }).join('')}</div></div>`);
+  const wear = ART.wear[o.id] ? `<div><h3>착용 모습</h3><span class="fxbox" style="padding:10px 16px">${artHtml('wear', o.id)}</span></div>` : '';
+  openDetail('items-detail', `<div class="dhead">${artHtml('icon', o.id, 48)}<div><h2${OFF('item', o.id)}>${esc(o.n)}</h2><div class="sub">${BG('item', o.id)} ${esc(o.t)} · 번호 ${o.id}</div></div></div><div class="dbody">${parts.join('')}${wear}</div>`);
+}
+
+/* ---------- 조합 ---------- */
+INIT.recipes = async () => {
+  const d = await load('items.json'); if (!ITEMS) { IT = d; ITEMS = new Map(d.items.map(o => [o.id, o])); }
+  d.recipes.forEach((r, k) => { r.k = k; r._h = norm([...r.s, ...r.c].map(([i]) => N.i[i] || '').join(' ') + (r.w || '')); r._t = (ITEMS.get(r.s[0][0]) || {}).t || '기타'; });
+  fill('recipes-t', [...new Set(d.recipes.map(r => r._t))].map(t => [t, t]));
+  const L = VList($('recipes-list'), 50, '40px minmax(0,1fr) auto', r => `<span style="display:grid;place-items:center">${artHtml('icon', r.s[0][0], 36)}</span><span class="nm"><b${OFF('item', r.s[0][0])}>${esc(N.i[r.s[0][0]] || '')}</b><span>${esc(r.c.map(([i, n]) => (N.i[i] || '') + ' ' + n).join(' + '))}</span></span><span class="meta"><span class="chip mute">${esc(r._t)}</span><span class="chip num">${r.p}%</span></span>`, showRecipe);
+  const run = () => {
+    const q = norm($('recipes-q').value), t = $('recipes-t').value;
+    const rows = d.recipes.filter(r => (!q || r._h.includes(q)) && (!t || r._t === t));
+    $('recipes-count').textContent = `${fmt(rows.length)} / ${fmt(d.recipes.length)}개 조합법`;
+    L.set(rows);
+  };
+  $('recipes-t').addEventListener('change', run); $('recipes-q').addEventListener('input', debounce(run, 120));
+  run(); $('recipes-detail').innerHTML = placeholder('조합법');
+  PICK.recipes = key => { const r = d.recipes[+key.split(':')[1]]; if (r) { L.select(r); showRecipe(r); } };
+};
+function showRecipe(r) {
+  const kv = [['성공 확률', r.p + '%'], ['만드는 곳', r.w || '소지품의 조합창']];
+  if (r.j) kv.push(['직업', CLS[r.j] + '만']);
+  if (r.g) kv.push(['수수료', fmt(r.g) + '전']);
+  kv.push(['실패하면', r.p >= 100 ? '실패하지 않습니다' : (r.f.length ? '재료가 사라지고 ' + r.f.map(([i, n]) => (N.i[i] || (N.x && N.x[i]) || '') + ' ' + n + '개').join(', ') + '이(가) 남습니다' : '재료의 일부 또는 전부가 소멸합니다. 운이 좋으면 재료가 모두 남습니다') + (r.kf && r.kf.length ? '. ' + r.kf.map(([i, n]) => (N.i[i] || (N.x && N.x[i]) || '') + ' ' + n + '개').join(', ') + '는 높은 확률로 보존됩니다' : '')]);   // 2026-11-28 게임 BaramInventory.MixFailLoss keepOnFail
+  if (r.nt) kv.push(['참고', r.nt]);
+  openDetail('recipes-detail', `<div class="dhead">${artHtml('icon', r.s[0][0], 48)}<div><h2${OFF('item', r.s[0][0])}>${esc(N.i[r.s[0][0]] || '')}</h2><div class="sub">${BG('item', r.s[0][0])} 조합법 ${r.k + 1}</div></div></div><div class="dbody">
+    <div><h3>만들어지는 것</h3><div class="chips">${r.s.map(([i, n]) => itemLink(i, n > 1 ? '×' + n : '')).join('')}</div></div>
+    <div><h3>재료</h3><div class="chips">${r.c.map(([i, n]) => itemLink(i, '×' + n)).join('')}</div></div>
+    <dl class="kv">${kv.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl></div>`);
+}
+
+/* ---------- 마법 ---------- */
+let FX = new Set();
+let spCat = '', spP = '';
+INIT.spells = async () => {
+  const d = await load('spells.json');
+  try { FX = new Set(await load('fx_list.json')); } catch (e) { FX = new Set(); }
+  if (!IT) { IT = await load('items.json'); ITEMS = new Map(IT.items.map(o => [o.id, o])); }
+  for (const s of d.spells) {
+    s._h = norm(s.n + ' ' + s.tip);
+    s._lv = Math.min(...(s.how || []).map(h => h.promo ? 100 + h.promo : (h.lv || 0)), 999);
+    s._p = new Set((s.how || []).map(h => String(h.promo || 0)));
+  }
+  const hLv = h => h.promo ? 100 + h.promo : (h.lv || 0);
+  const okH = h => (!spCat || h.g === spCat || h.g === '공통' || h.g === '소림사') && (!spP || String(h.promo || 0) === spP);
+  const pickH = s => { const hs = s.how || []; if (!hs.length) return null; const ms = hs.filter(okH); const pool = ms.length ? ms : hs; return pool.reduce((a, b) => hLv(b) < hLv(a) ? b : a); };
+  const lvOf = s => { const h = pickH(s); return h ? hLv(h) : 999; };
+  const learnTxt = s => { const h = pickH(s); return h ? (h.promo ? h.promo + '차 승급' : 'Lv' + (h.lv || 1)) : ''; };
+  const L = VList($('spells-list'), 50, 'minmax(0,1fr) auto', s => `<span class="nm"><b${OFF('spell', s.id)}>${esc(s.n)}</b><span>${esc(s.tip.split('\n')[0])}</span></span><span class="meta">${BG('spell', s.id)}<span class="chip mute hide-s">${esc(s.grp.join('·'))}</span><span class="chip">${esc(learnTxt(s))}</span></span>`, showSpell);
+  const run = () => {
+    const q = norm($('spells-q').value), g = spCat, p = $('spells-p').value; spP = p;
+    let rows = d.spells.filter(s => (!q || s._h.includes(q)) && (!g || s.grp.includes(g) || s.grp.includes('공통') || s.grp.includes('소림사')) && (!p || (s.how || []).some(okH)));
+    if ($('spells-s').value === 'ko') rows.sort((a, b) => coll.compare(a.n, b.n)); else rows.sort((a, b) => lvOf(a) - lvOf(b) || a.id - b.id);
+    $('spells-count').textContent = `${fmt(rows.length)} / ${fmt(d.spells.length)}개 · 남북무한대전 전장 안에서는 공격·회복 마법 효과가 1/3입니다`;
+    L.set(rows);
+  };
+  ['spells-p', 'spells-s'].forEach(id => $(id).addEventListener('change', run));
+  $('spells-cat').addEventListener('click', e => { const b = e.target.closest('[data-sc]'); if (!b) return; spCat = b.dataset.sc; document.querySelectorAll('[data-sc]').forEach(x => x.setAttribute('aria-pressed', x === b)); run(); });
+  $('spells-q').addEventListener('input', debounce(run, 120));
+  run(); $('spells-detail').innerHTML = placeholder('마법');
+  PICK.spells = key => { const s = d.spells.find(x => x.id === +key.split(':')[1]); if (s) { L.select(s); showSpell(s); } };
+};
+const DMG_RE = /기본 피해|회복량|능력치 배율|^x \(1 \+|^\+ 기본 최대|매초|거리 비율/;
+// 남북 1/3 이 걸리지 않는 진 효과 (신령지익·파력무참: 받는 피해·주는 피해 배율이라 1/3 대상 아님, 2026-11-03 사용자 지적) → 대미지·회복 칸·1/3 안내 없이 설명으로
+const NB_EXEMPT = new Set([4016, 4018]);
+function showSpell(s) {
+  const lines = s.tip.split('\n');
+  const ex = NB_EXEMPT.has(s.id);
+  const dmg = ex ? [] : lines.filter(l => DMG_RE.test(l.trim()));
+  const desc = lines.filter(l => (ex || !DMG_RE.test(l.trim())) && !/소모|최소 \d+ 필요|체력은 최소/.test(l));
+  const how = (s.how || []).map(h => {
+    const mats = (h.m || []).map(([k, n]) => k === '금전' ? `<span class="chip gold">${fmt(n)}전</span>` : k === '경험치' ? `<span class="chip">경험치 ${kn(n)}</span>` : itemLink(k, '×' + n)).join('');
+    const when = h.promo ? `${h.promo}차 승급 뒤` : (h.lv ? `레벨 ${h.lv} 이상` : '') + (h.promo === 0 || !h.promo ? '' : '');
+    const who = h.npc ? `${npcLink(h.npc)} ${npcWhere(h.npc)}` : '';
+    return `<div style="display:grid;gap:4px;border:1px solid var(--line);border-radius:4px;padding:8px;background:var(--bg)"><div><b>${esc(h.g)}</b> · ${esc(when || '레벨 제한 없음')}${h.promo && h.lv ? '' : ''}</div>${mats ? `<div class="chips"><span class="sub">재료</span>${mats}</div>` : '<div class="sub">재료 없음</div>'}${who ? `<div class="chips"><span class="sub">배우는 곳</span>${who}</div>` : ''}${h.note ? `<div class="sub">${esc(h.note)}</div>` : ''}</div>`;
+  }).join('');
+  const kv = [['소모자원', s.cost.join(', ')]];
+  // 재사용 대기시간·지속시간은 값이 없어도 '없음'으로 항상 표시 (사용자 2026-11-05 "재사용대기시간이랑 지속시간 적어")
+  const secTxt = n => n >= 60 && n % 60 === 0 ? `${n}초 (${n / 60}분)` : `${Math.round(n * 100) / 100}초`;   // 2026-11-28: 0.3333… 같은 값은 소수 둘째 자리까지
+  kv.push(['재사용 대기시간', s.cd ? secTxt(s.cd) : '없음']);
+  kv.push(['지속시간', s.dur ? secTxt(s.dur) : '없음']);
+  const fx = s.fx && FX.has(s.fx) ? `<div><h3>효과 모습</h3><span class="fxbox"><img loading="lazy" src="img/fx/${s.fx}.gif" alt="${esc(s.n)} 효과"></span></div>` : '';
+  openDetail('spells-detail', `<div class="dhead"><div><h2${OFF('spell', s.id)}>${esc(s.n)}</h2><div class="sub">${BG('spell', s.id)} ${esc(s.grp.join(' · '))}</div></div></div><div class="dbody">
+    <div><h3>설명</h3><p class="pre">${esc(desc.join('\n'))}</p></div>
+    ${dmg.length ? `<div><h3>대미지·회복</h3><p class="pre">${esc(dmg.join('\n'))}</p><p class="sub">남북무한대전 전장 안에서는 1/3로 줄어듭니다.</p></div>` : ''}
+    <dl class="kv">${kv.map(([a, b]) => `<dt>${a}</dt><dd>${esc(b)}</dd>`).join('')}</dl>
+    ${how ? `<div><h3>배우는 방법</h3><div style="display:grid;gap:6px">${how}</div></div>` : '<p class="sub">배우는 방법 정보가 없습니다.</p>'}
+    ${fx}</div>`);
+}
+
+/* ---------- 맵 & 몬스터 ---------- */
+let W = null, MOB = null;
+const TAGS = ['보스', '선공', '비선공', '마법사용', '전체마법', '범위공격', '원거리공격', '마법면역', '마비면역', '절망면역', '혼돈면역', '망각면역', '혼마면역', '저주면역', '중독면역', '맹독면역', '노도성황면역', '위치이동면역', '피해면역', '이벤트전용', '퀘스트'];
+function spriteHtml(img, maxH, maxW) {
+  if (!img) return '';
+  const [k, x, y, w, h] = img;
+  let s = maxH && h > maxH ? maxH / h : 1;
+  if (maxW && w * s > maxW) s = maxW / w;   // 넓은 그림(고래 19조각)은 폭에도 맞춤
+  return `<span class="sprite" style="width:${w * s}px;height:${h * s}px;background-image:url(img/mob/sheet${k}.png);background-position:-${x * s}px -${y * s}px;background-size:${1024 * s}px auto"></span>`;
+}
+INIT.world = async () => {
+  W = await load('world.json'); MOB = new Map(W.mobs.map(m => [m.id, m]));
+  if (!IT) { IT = await load('items.json'); ITEMS = new Map(IT.items.map(o => [o.id, o])); }
+  W.maps.forEach((m, i) => { m.k = i; m._h = norm(m.n + ' ' + m.b + ' ' + (m.al || []).join(' ') + ' ' + (m.m || []).map(id => N.m[id] || '').join(' ') + ' ' + (m.p || []).map(p => N.p[p[0]] || '').join(' ')); });
+  fill('world-r', [...new Set(W.maps.map(m => m.b))].map(b => [b, b]));
+  const MR = new Map(); W.maps.forEach(mp => (mp.m || []).forEach(id => { if (!MR.has(id)) MR.set(id, new Set()); MR.get(id).add(mp.b); }));   // 2026-12-06 "넣어 줘": 몬스터 목록 지역 거르기
+  W.mobs.forEach(m => { m._h = norm(m.n + ' ' + m.maps.join(' ')); m._rg = MR.get(m.id) || new Set(); });
+  W.npcs.forEach(n => { n._h = norm(n.n + ' ' + n.loc.map(l => l[0]).join(' ') + ' ' + n.role); });
+  let view = 'mob'; const tagOn = new Set();
+  $('world-tags').innerHTML = TAGS.map(t => `<button type="button" class="chip" data-tag="${t}">${t}</button>`).join('');
+  const LM = VList($('world-list'), 56, '52px minmax(0,1fr) auto', r => {
+    if (view === 'mob') return `<span style="display:grid;place-items:center;height:48px;overflow:hidden">${spriteHtml(r.img, 46, 50)}</span><span class="nm"><b>${esc(r.n)}</b><span>${esc(r.maps.slice(0, 3).join(' · '))}${r.maps.length > 3 ? ' 외' : ''}</span></span><span class="meta"><span class="chip num hide-s">${r.hr ? `체력 ${kn(r.hr[0])}~${kn(r.hr[1])}` : `체력 ${kn(r.hp)}`}</span><span class="chip num">경험치 ${xBoth(r, kn)}</span></span>`;
+    if (view === 'map') return `<span></span><span class="nm"><b${OFF('map', r.n)}>${esc(r.n)}</b><span>${esc(r.b)}${r.c ? ' · 같은 모습 ' + r.c + '곳' : ''}${r.m ? ' · ' + esc(r.m.slice(0, 3).map(id => N.m[id]).join(' · ')) : ''}</span></span><span class="meta">${BG('map', r.n)}${r.m ? `<span class="chip">몬스터 ${r.m.length}</span>` : ''}${r.p ? `<span class="chip">NPC ${r.p.length}</span>` : ''}</span>`;
+    return `<span></span><span class="nm"><b${OFF('npc', r.id)}>${esc(r.n)}</b><span>${esc(r.loc.slice(0, 2).map(l => l[0]).join(' · '))}</span></span><span class="meta">${BG('npc', r.id)}${r.role ? `<span class="chip mute">${esc(r.role)}</span>` : ''}</span>`;
+  }, r => view === 'mob' ? showMob(r) : view === 'map' ? showMap(r) : showNpc(r));
+  const run = () => {
+    const q = norm($('world-q').value);
+    $('world-tags').hidden = view !== 'mob'; $('world-s').hidden = view !== 'mob'; $('world-r').hidden = view === 'npc';
+    ['world-s', 'world-r'].forEach(id => { const s = $(id); if (s._cs) s._cs.sync(); });
+    let rows;
+    if (view === 'mob') {
+      const rg = $('world-r').value; rows = W.mobs.filter(m => (!q || m._h.includes(q)) && (!rg || m._rg.has(rg)) && [...tagOn].every(t => m.tg.includes(t)));
+      const s = $('world-s').value;
+      rows.sort(s === 'hp' ? (a, b) => b.hp - a.hp : s === 'x' ? (a, b) => b.x - a.x : (a, b) => coll.compare(a.n, b.n));
+      $('world-count').textContent = `몬스터 ${fmt(rows.length)} / ${fmt(W.mobs.length)}종`;
+    } else if (view === 'map') {
+      const rg = $('world-r').value; rows = W.maps.filter(m => (!q || m._h.includes(q)) && (!rg || m.b === rg));
+      $('world-count').textContent = `맵 ${fmt(rows.length)} / ${fmt(W.maps.length)}곳`;
+    } else {
+      rows = W.npcs.filter(n => !q || n._h.includes(q)).sort((a, b) => coll.compare(a.n, b.n));
+      $('world-count').textContent = `NPC ${fmt(rows.length)} / ${fmt(W.npcs.length)}명`;
+    }
+    LM.set(rows);
+  };
+  const setView = v => { view = v; document.querySelectorAll('[data-wv]').forEach(b => b.setAttribute('aria-pressed', b.dataset.wv === v)); run(); $('world-detail').innerHTML = placeholder(v === 'mob' ? '몬스터' : v === 'map' ? '맵' : 'NPC'); };
+  document.querySelectorAll('[data-wv]').forEach(b => b.addEventListener('click', () => setView(b.dataset.wv)));
+  $('world-tags').addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (!b) return; const t = b.dataset.tag; tagOn.has(t) ? tagOn.delete(t) : tagOn.add(t); b.classList.toggle('on', tagOn.has(t)); run(); });
+  $('world-detail').addEventListener('click', e => { const b = e.target.closest('[data-ftag]'); if (!b) return; if (view !== 'mob') setView('mob'); tagOn.clear(); tagOn.add(b.dataset.ftag); document.querySelectorAll('[data-tag]').forEach(x => x.classList.toggle('on', tagOn.has(x.dataset.tag))); run(); });
+  $('world-s').addEventListener('change', run); $('world-r').addEventListener('change', run); $('world-q').addEventListener('input', debounce(run, 150));
+  run(); $('world-detail').innerHTML = placeholder('몬스터');
+  PICK.world = key => {
+    const [k, v] = key.split(':');
+    if (k === 'mob') { const m = MOB.get(+v); if (m) { if (view !== 'mob') setView('mob'); LM.select(m); showMob(m); } }
+    else if (k === 'map') { const m = W.maps[+v]; if (m) { if (view !== 'map') setView('map'); LM.select(m); showMap(m); } }
+    else if (k === 'npc') { const n = W.npcs.find(x => x.id === +v); if (n) { if (view !== 'npc') setView('npc'); LM.select(n); showNpc(n); } }
+  };
+};
+const mapIdx = new Map();
+function mapLink(name) {
+  const k = W && W.alias ? W.alias[name] : undefined;
+  return k == null ? `<span class="chip mute">${esc(name)}</span>` : `<a class="chip" href="#map-${k}">${esc(name)}</a>`;
+}
+function mobPlaces(m) {
+  const seen = new Set(), out = [];
+  for (const nm of m.maps) {
+    const k = W.alias[nm];
+    if (k == null) { out.push(mapLink(nm)); continue; }
+    if (seen.has(k)) continue; seen.add(k);
+    out.push(`<a class="chip" href="#map-${k}">${esc(W.maps[k].n)}${W.maps[k].c ? ' 외' : ''}</a>`);
+  }
+  return out.slice(0, 80).join('') + (out.length > 80 ? `<span class="chip mute">외 ${out.length - 80}곳</span>` : '');
+}
+// 바닥 돈 드롭 (world.json gd = [[액수, 확률%]], gen/gold_drops.py: 게임 BaramGroundLogic.DropMobItem 과 같은 액수) — "금전(100만전)"
+const goldChips = m => (m.gd || []).map(([a]) => `<span class="chip gold">금전(${kn(a)}전)</span>`).join('');
+function showMob(m) {
+  const tags = m.tg.map(t => `<button type="button" class="chip${t === '보스' ? ' gold' : ''}" data-ftag="${t}" title="이 태그로 거르기">${t}</button>`).join('');
+  openDetail('world-detail', `<div class="dhead">${spriteHtml(m.img, 160, 260)}<div><h2>${esc(m.n)}</h2><div class="sub">몬스터</div></div></div><div class="dbody">
+    <dl class="kv"><dt>체력</dt><dd class="num">${m.hr ? `최소 ${fmt(m.hr[0])}, 최대 ${fmt(m.hr[1])}(참여자 총 능력에 따라 가변)` : fmt(m.hp)}</dd><dt>경험치 (99 미만)</dt><dd class="num">${m.xr ? `최소 ${fmt(xMul(m.xr[0], 'lo'))}, 최대 ${fmt(xMul(m.xr[1], 'lo'))}` : fmt(xMul(m.x, 'lo'))}</dd><dt>경험치 (99 이상)</dt><dd class="num">${m.xr ? `최소 ${fmt(xMul(m.xr[0], 'hi'))}, 최대 ${fmt(xMul(m.xr[1], 'hi'))}` : fmt(xMul(m.x, 'hi'))}</dd><dt>무장</dt><dd class="num">${fmt(m.ac)}</dd></dl>
+    ${tags ? `<div><h3>특이사항</h3><div class="chips">${tags}</div>${m.ms ? `<p class="sub" style="margin:6px 0 0">사용 마법: ${esc(m.ms.join(', '))}</p>` : ''}${m.ev ? `<p class="sub" style="margin:6px 0 0">${esc(m.ev)}</p>` : ''}</div>` : ''}
+    <div><h3>나오는 곳</h3><div class="chips">${mobPlaces(m)}</div></div>
+    ${m.rw ? `<div><h3>${esc(m.rwh || '처치 보상')}</h3>${(m.rwp || []).map(p => `<p class="sub" style="margin:0 0 6px">${esc(p)}</p>`).join('')}<ul class="lines">${m.rw.map(([t, ids]) => `<li>${esc(t)}${ids.length ? `<div class="chips" style="margin-top:4px">${ids.map(i => itemLink(i)).join('')}</div>` : ''}</li>`).join('')}</ul></div>` : `<div><h3>떨어뜨리는 물건</h3>${m.dr.length || m.gd ? `<div class="chips">${m.dr.map(i => itemLink(i)).join('')}${goldChips(m)}</div>` : '<p class="sub">없음</p>'}</div>`}</div>`);
+    // 행사 몬스터(고래·망퉁산·망퉁산졸개)는 world.json rw = [[문장, [아이템 번호…]]] 로 처치 보상을 적음 (사용자 2026-11-05 "고래 잡으면 나오는 보상들 적어넣어", "망퉁산도 마찬가지")
+}
+function miniHtml(mm) {
+  if (!mm) return '';
+  const [k, x, y, w, h] = mm; const sc = Math.min(1.6, 300 / Math.max(w, h));
+  return `<div><h3>미니맵</h3><span class="sprite" style="image-rendering:auto;border-radius:4px;width:${Math.round(w * sc)}px;height:${Math.round(h * sc)}px;background-image:url(img/mini/sheet${k}.png);background-position:-${x * sc}px -${y * sc}px;background-size:${W.miniW * sc}px auto"></span></div>`;
+}
+function showMap(m) {
+  const same = m.al && m.al.length > 1 ? `<div><h3>같은 모습의 맵 ${m.c}곳</h3><p class="sub" style="margin:0">${esc(m.al.slice(0, 60).join(', '))}${m.al.length > 60 ? ' 외' : ''}</p></div>` : '';
+  openDetail('world-detail', `<div class="dhead"><div><h2${OFF('map', m.n)}>${esc(m.n)}</h2><div class="sub">${BG('map', m.n)} ${esc(m.b)}${m.rng ? ' · ' + esc(m.rng) : ''}</div></div></div><div class="dbody">
+    ${miniHtml(m.mm)}
+    <div><h3>나오는 몬스터</h3>${m.m ? `<div class="chips">${m.m.map(mobLink).join('')}</div>` : '<p class="sub">없음</p>'}</div>
+    <div><h3>NPC</h3>${m.p ? `<div class="wl">${m.p.map(([id, x, y, mp]) => `<div>${npcLink(id)} <span class="sub num">${mp ? esc(mp) + ' ' : ''}(${x}, ${y})</span></div>`).join('')}</div>` : '<p class="sub">없음</p>'}</div>
+    ${same}</div>`);
+}
+function showNpc(n) {
+  const sell = n.sell ? `<div><h3>파는 물건</h3><div class="wl">${n.sell.map(([i, p]) => `<div>${itemLink(i)} <span class="num">${fmt(p)}전</span></div>`).join('')}</div></div>` : '';
+  openDetail('world-detail', `<div class="dhead"><div><h2${OFF('npc', n.id)}>${esc(n.n)}</h2><div class="sub">${BG('npc', n.id)} ${esc(n.role || 'NPC')}</div></div></div><div class="dbody">
+    ${n.g ? `<p class="pre">“${esc(n.g)}”</p>` : ''}
+    <div><h3>있는 곳</h3><div class="wl">${n.loc.slice(0, 60).map(([mp, x, y]) => `<div>${mapLink(mp)} <span class="sub num">(${x}, ${y})</span></div>`).join('')}</div></div>
+    ${n.q ? `<div><h3>관련 퀘스트</h3><div class="chips">${n.q.map(q => `<span class="chip">${esc(q)}</span>`).join('')}</div></div>` : ''}
+    ${sell}</div>`);
+}
+
+/* ---------- 퀘스트 ---------- */
+INIT.quests = async () => {
+  const d = await load('quests.json');
+  QPN = d.pn || {};
+  d.quests.forEach(q => { q._h = norm(q.n + ' ' + q.st.map(s => s.g + ' ' + (N.p[s.npc] || '') + ' ' + (s.map || '')).join(' ') + (q.d ? ' ' + q.d.steps.map(s => s.do + ' ' + [...(s.items || []), ...((s.reward && s.reward.items) || [])].map(([i]) => N.i[i] || '').join(' ') + ' ' + (s.mobs || []).map(m => N.m[m] || '').join(' ')).join(' ') : '')); });   // 2026-11-02: 상세(할 일·아이템·몬스터)도 검색
+  d.quests.sort((a, b) => coll.compare(a.n, b.n));
+  const L = VList($('quests-list'), 50, 'minmax(0,1fr) auto', q => `<span class="nm"><b${OFF('quest', q.id)}>${esc(q.n)}</b><span>${esc(q.st[0].g)}</span></span><span class="meta">${BG('quest', q.id)}<span class="chip">${q.d ? q.d.steps.length : q.st.length}단계</span></span>`, showQuest);
+  const run = () => { const q = norm($('quests-q').value); const rows = d.quests.filter(x => !q || x._h.includes(q)); $('quests-count').textContent = `${fmt(rows.length)} / ${fmt(d.quests.length)}개`; L.set(rows); };
+  $('quests-q').addEventListener('input', debounce(run, 120));
+  run(); $('quests-detail').innerHTML = placeholder('퀘스트');
+  PICK.quests = key => { const q = d.quests.find(x => x.id === +key.split(':')[1]); if (q) { L.select(q); showQuest(q); } };
+};
+/* 2026-11-02: 퀘스트 상세 (q.d = 시작·조건·단계별 할 일·보상, 게임 코드 기준) */
+const qCnt = c => (c ? '×' + fmt(c) : '가진 만큼');
+const qItems = L => (L || []).map(([i, c]) => itemLink(i, qCnt(c))).join('');
+const qMap = nm => (W && W.alias) ? mapLink(nm) : `<span class="chip mute">${esc(nm)}</span>`;
+let QPN = {};   // 도감 NPC 목록에 없는 NPC 이름 (quests.json pn)
+const qNpc = id => N.p[id] ? npcLink(id) : (QPN[id] ? `<span class="chip">${esc(QPN[id])}</span>` : '');
+const qAch = a => `<a class="chip gold" href="#ach-${a.id}">칭호 ${esc(a.t || '')}</a>`;
+const qRow = (label, html) => html ? `<div class="chips" style="margin-top:4px"><span class="sub" style="min-width:34px">${label}</span>${html}</div>` : '';
+const CLS4 = { '전사': 1, '도적': 2, '주술사': 3, '도사': 4 };
+function qReward(r) {
+  if (!r) return '';
+  const c = [];
+  if (r.exp) c.push(`<span class="chip ok">경험치 ${typeof r.exp === 'number' ? fmt(r.exp) : esc(r.exp)}</span>`);
+  if (r.gold) c.push(`<span class="chip ok">${typeof r.gold === 'number' ? fmt(r.gold) + '전' : esc(r.gold)}</span>`);
+  c.push(qItems(r.items));
+  if (r.choice) c.push(`<span class="sub">다음 중 하나:</span>` + r.choice.map(i => itemLink(i)).join(''));
+  if (r.items_by_class) c.push(Object.entries(r.items_by_class).sort((a, b) => (CLS4[a[0]] || 9) - (CLS4[b[0]] || 9)).map(([k, L]) => `<span class="sub">${esc(k)}</span>${qItems(L)}`).join(''));
+  (r.ach || []).forEach(a => c.push(qAch(a)));
+  const other = (r.other || []).map(t => `<div class="sub" style="width:100%">${esc(t)}</div>`).join('');
+  return qRow('보상', c.join('') + other);
+}
+function qTotal(d) {   // 보상 요약: 단계 보상을 모아서 (글로 된 경험치·금전은 단계에서만, 뒤 단계에서 다시 내는 중간 물건은 뺌)
+  let exp = 0, gold = 0; const it = new Map(), ach = new Map(), ch = [];
+  const used = new Set(d.steps.flatMap(s => (s.items || []).map(([i]) => i)));
+  const add = r => {
+    if (!r) return;
+    if (typeof r.exp === 'number') exp += r.exp;
+    if (typeof r.gold === 'number') gold += r.gold;
+    (r.items || []).forEach(([i, c]) => { if (c && !used.has(i)) it.set(i, (it.get(i) || 0) + c); });
+    if (r.choice) ch.push(r.choice);
+    (r.ach || []).forEach(a => { if (!ach.has(a.id + a.t)) ach.set(a.id + a.t, a); });
+  };
+  d.steps.forEach(s => add(s.reward));
+  if (!d.steps.some(s => s.reward)) add(d.fin); else (d.fin && d.fin.ach || []).forEach(a => { if (!ach.has(a.id + a.t)) ach.set(a.id + a.t, a); });
+  const c = [];
+  if (exp) c.push(`<span class="chip ok">경험치 ${fmt(exp)}</span>`);
+  if (gold) c.push(`<span class="chip ok">${fmt(gold)}전</span>`);
+  c.push(qItems([...it]));
+  ch.forEach(L => c.push(`<span class="sub">택1:</span>` + L.map(i => itemLink(i)).join('')));
+  ach.forEach(a => c.push(qAch(a)));
+  return c.join('');
+}
+const Q_PTR = /참조|참고|적었습니다|보고 때 지급|단계 보상과 같음|단계에서 지급/;
+function showQuest(q) {
+  const d = q.d;
+  const goal = new Map(q.st.map(s => [String(s.s), s.g]));
+  let body;
+  if (!d) {
+    body = `<ol style="margin:0;padding-left:20px;display:grid;gap:8px">${q.st.map(s => `<li><div>${esc(s.g)}</div><div class="chips" style="margin-top:3px">${s.npc ? npcLink(s.npc) : ''}${s.map ? `<span class="chip mute">${esc(s.map)}</span>` : ''}</div></li>`).join('')}</ol>`;
+  } else {
+    const st = d.start || {};
+    const info = [];
+    info.push(qRow('시작', (st.npc ? qNpc(st.npc) : '') + (st.map ? qMap(st.map) : '') + (st.how ? `<div class="sub" style="width:100%">${esc(st.how)}</div>` : '')));
+    if (d.req && d.req.length) info.push(qRow('조건', d.req.map(t => `<span class="chip">${esc(t)}</span>`).join('')));
+    if (d.prev && d.prev.length) info.push(qRow('선행', d.prev.map(p => p.q ? `<a class="chip" href="#quest-${p.q}">${esc(p.t)}</a>` : `<span class="chip">${esc(p.t)}</span>`).join('')));
+    if (d.rep) info.push(qRow('반복', `<span class="chip mute">${esc(d.rep)}</span>`));
+    if (d.per) info.push(qRow('기간', `<span class="sub">${esc(d.per)}</span>`));
+    const tot = qTotal(d);
+    const finOther = (d.fin && d.fin.other || []).filter(t => !Q_PTR.test(t));
+    const steps = d.steps.map(s => {
+      const g = goal.get(String(s.s));
+      const need = qItems(s.items) + (s.gold_cost ? `<span class="chip">${fmt(s.gold_cost)}전</span>` : '');
+      return `<li style="border:1px solid var(--line);border-radius:4px;padding:8px 10px;background:var(--bg)">
+        ${g ? `<div><b>${esc(g)}</b></div>` : ''}<div${g ? ' style="margin-top:2px"' : ''}>${esc(s.do)}</div>
+        ${qRow('필요', need)}${qRow('지니기', qItems(s.keep))}
+        ${qRow('몬스터', (s.mobs || []).slice(0, 12).map(mobLink).join('') + ((s.mobs || []).length > 12 ? `<span class="sub">외 ${(s.mobs || []).length - 12}종</span>` : ''))}
+        ${qRow('장소', (s.maps || []).slice(0, 12).map(qMap).join('') + ((s.maps || []).length > 12 ? '<span class="sub">외</span>' : ''))}
+        ${qRow('NPC', s.npc ? qNpc(s.npc) : '')}
+        ${qReward(s.reward)}
+        ${s.note ? `<div class="sub" style="margin-top:4px">${esc(s.note)}</div>` : ''}</li>`;
+    }).join('');
+    body = `<div>${info.join('')}</div>
+      ${tot || finOther.length ? `<div><h3>보상 요약</h3>${tot ? `<div class="chips">${tot}</div>` : ''}${finOther.map(t => `<p class="sub" style="margin:4px 0 0">${esc(t)}</p>`).join('')}</div>` : ''}
+      <div><h3>진행</h3><ol style="margin:0;padding-left:20px;display:grid;gap:8px">${steps}</ol></div>`;
+  }
+  const n = d ? d.steps.length : q.st.length;
+  openDetail('quests-detail', `<div class="dhead"><div><h2${OFF('quest', q.id)}>${esc(q.n)}</h2><div class="sub">${BG('quest', q.id)} ${n}단계</div></div></div><div class="dbody">${body}</div>`);
+}
+
+/* ---------- 업적 / 칭호 ---------- */
+const CLASSNAMES = new Set(['전사', '검객', '검제', '검황', '검성', '도적', '자객', '진검', '귀검', '태성', '주술사', '술사', '현사', '현인', '현자', '도사', '도인', '명인', '진인', '진선']);
+const achGroup = a => CLASSNAMES.has(a.n) || a.n === '탄생' ? '직업·승급' : a.st.some(s => s.d.includes('남북무한대전')) ? '남북무한대전'
+  : /고래|망퉁산|김장|섣달|설날|설빔|세시|고사|칠지도|오픈 전 시험/.test(a.n) ? '행사' : '퀘스트·모험';
+INIT.ach = async () => {
+  const d = await load('ach.json');
+  d.ach.forEach(a => { a.g = achGroup(a); a._h = norm(a.n + ' ' + a.st.map(s => s.t + ' ' + s.d).join(' ')); });
+  const L = VList($('ach-list'), 50, 'minmax(0,1fr) auto', a => `<span class="nm"><b>${esc(a.n)}</b><span>${esc(a.st.map(s => '[' + s.t + ']').join(' '))}</span></span><span class="meta"><span class="chip mute hide-s">${esc(a.g)}</span><span class="chip">${a.st.length}단계</span></span>`, showAch);
+  const run = () => { const q = norm($('ach-q').value), g = $('ach-g').value; const rows = d.ach.filter(a => (!q || a._h.includes(q)) && (!g || a.g === g)); $('ach-count').textContent = `업적 ${fmt(rows.length)} / ${fmt(d.ach.length)}개 · 칭호 ${fmt(rows.reduce((n, a) => n + a.st.length, 0))}개 · 대표 칭호로 설정한 칭호 하나의 능력치만 적용됩니다`; L.set(rows); };
+  $('ach-q').addEventListener('input', debounce(run, 120)); $('ach-g').addEventListener('change', run);
+  run(); $('ach-detail').innerHTML = placeholder('업적');
+  PICK.ach = key => { const a = d.ach.find(x => x.id === +key.split(':')[1]); if (a) { L.select(a); showAch(a); } };
+};
+function showAch(a) {
+  openDetail('ach-detail', `<div class="dhead"><div><h2>${esc(a.n)}</h2><div class="sub">${esc(a.g)}</div></div></div><div class="dbody">
+    <div style="display:grid;gap:8px">${a.st.map((s, i) => `<div style="border:1px solid var(--line);border-radius:4px;padding:8px 10px;background:var(--bg);display:grid;gap:4px"><div class="chips"><span class="chip gold">[${esc(s.t)}]</span>${a.st.length > 1 ? `<span class="chip mute">${i + 1}단계</span>` : ''}</div><div>${esc(s.d)}</div><div class="sub">대표 칭호 효과: ${s.b.length ? esc(s.b.join(', ')) : '없음'}</div></div>`).join('')}</div>
+    <p class="sub">칭호는 캐릭터 정보창의 TITLE 단추로 열리는 업적·칭호 창에서 대표 칭호로 설정할 수 있습니다. 대표 칭호는 채팅에도 표시됩니다.</p></div>`);
+}
+
+/* ---------- 대미지 계산기 ---------- */
+INIT.calc = async () => {
+  const C = window.BaramCalc;
+  const [cd, wd, sd, idata] = await Promise.all([load('calc.json'), load('world.json'), load('spells.json'), load('items.json')]);
+  if (!W) { W = wd; MOB = new Map(W.mobs.map(m => [m.id, m])); }
+  const SP = new Map(sd.spells.map(s => [s.id, s]));
+  const byName = new Map(); W.mobs.forEach(m => { if (!byName.has(m.n)) byName.set(m.n, m); });
+  // 2026-11-08 게임 안 창(MSW WebView)에서 datalist 기본 목록이 열리지 않고 커서가 사라지는 문제 → 몬스터도 고르기 목록(select, 페이지 안 목록으로 대체됨)
+  $('c-mob').innerHTML = [...byName.keys()].sort(coll.compare).map(n => `<option${n === '다람쥐' ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  // 장비 칸
+  const SLOTS = [['w', '무기'], ['a', '갑옷'], ['h', '투구'], ['s', '방패'], ['r', '장신구 왼손'], ['r', '장신구 오른손'], ['x', '보조 1'], ['x', '보조 2']];
+  const eqByName = {}; for (const [id, v] of Object.entries(cd.eq)) { (eqByName[v[0]] ||= new Map()).set(N.i[id] || id, +id); }
+  $('c-eq').innerHTML = SLOTS.map(([k, label], i) => `<label class="fl">${label}<select id="c-eq${i}"><option value="">없음</option>${[...eqByName[k].keys()].sort(coll.compare).map(n => `<option>${esc(n)}</option>`).join('')}</select></label>`).join('');   // 2026-11-08: datalist 입력칸 → 고르기 목록 (게임 안 창 등에서 datalist 목록이 열리지 않아 무기 외 장비를 고를 수 없던 문제)
+  if (eqByName.w.has('목검')) $('c-eq0').value = '목검';
+  // 기술 목록
+  const fillSkills = () => {
+    const cls = +$('c-cls').value, cn = CLS[cls];
+    const keep = $('c-skill').value;
+    const ids = C.ids().filter(id => { const s = SP.get(id); return s && (s.grp.includes(cn) || s.grp.includes('소림사') || s.grp.includes('공통')); });
+    const prOf = id => { const hs = SP.get(id).how || []; const h = hs.find(x => x.g === cn) || hs[0]; return h?.promo || 0; };
+    ids.sort((a, b) => prOf(a) - prOf(b) || coll.compare(SP.get(a).n, SP.get(b).n));
+    $('c-skill').innerHTML = '<option value="0">평타</option>' + ids.map(id => `<option value="${id}">${esc(SP.get(id).n)}</option>`).join('');
+    if ([...$('c-skill').options].some(o => o.value === keep)) $('c-skill').value = keep;
+  };
+  fillSkills();
+  let tmode = 'mob';
+  document.querySelectorAll('[data-tm]').forEach(b => b.addEventListener('click', () => { tmode = b.dataset.tm; document.querySelectorAll('[data-tm]').forEach(x => x.setAttribute('aria-pressed', x === b)); $('c-mobbox').hidden = tmode !== 'mob'; $('c-pcbox').hidden = tmode === 'mob'; calc(); }));
+  const v = id => +($(id).value || 0);
+  let lastKey = '';
+  // 기원 회복량 (2026-11-19 사용자 "기원류 계산기는 도감에 합쳐"): 주술사·도사일 때 같은 캐릭터 값으로 기원 마법 회복량 표 (giwon.js)
+  function renderHeal(p) {
+    const box = $('c-healbox');
+    const H = window.BaramHeal;
+    const rows = H && (p.cls === 3 || p.cls === 4) ? H.list(p) : [];     // 2026-11-28 게임 회복 식(힘·민첩·지력, 장비 포함 최대 체력·마력)
+    box.hidden = !rows.length;
+    if (!rows.length) return;
+    $('c-heal').innerHTML = '<tr><th>기원</th><th>배우는 때</th><th class="n">마력</th><th class="n">회복량</th></tr>'
+      + rows.map(r => `<tr><td>${esc(r.n)} <span class="note">${esc(r.who)}</span></td><td>${esc(r.learn)}</td><td class="n">${fmt(r.mana)}</td><td class="n"><b>${fmt(r.heal)}</b></td></tr>`).join('');
+  }
+  function calc() {
+    const cls = +$('c-cls').value;
+    let eq = { str: 0, dex: 0, int: 0, hit: 0, dam: 0, sc: 0, mc: 0, hp: 0, mp: 0, bs: 0, qk: 0, hpp: 0, mpp: 0 }; let weapon = null, wproc = null; const names = [];
+    SLOTS.forEach(([k], i) => {
+      const nm = $('c-eq' + i).value.trim(); if (!nm) return;
+      const id = eqByName[k]?.get(nm); if (!id) return;
+      const e = cd.eq[id]; names.push(nm);
+      if (k === 'w') { weapon = [e[1], e[2], e[3], e[4]]; wproc = e[21] || null; }
+      eq.ac = (eq.ac || 0) + e[5]; eq.hit += e[6]; eq.dam += e[7]; eq.str += e[8]; eq.dex += e[9]; eq.int += e[10]; eq.hp += e[11]; eq.mp += e[12]; eq.sc += e[15]; eq.mc += e[18] || 0; eq.bs += e[19] || 0; eq.qk += e[20] || 0; eq.hpp += e[22] || 0; eq.mpp += e[23] || 0;
+    });
+    $('c-eqsum').textContent = names.length ? `장비 합계: 명중 ${eq.hit} · 공격수정 ${eq.dam} · 힘 ${eq.str} · 민첩 ${eq.dex} · 지력 ${eq.int} · 체력 ${fmt(eq.hp)} · 마력 ${fmt(eq.mp)} · 일반 공격 치명타 ${eq.mc}%p · 기술 치명타 ${eq.sc}%p${eq.bs ? ` · 신수마법 피해 +${eq.bs}%` : ''}${eq.qk ? ` · 지진 피해 +${eq.qk}%` : ''}${eq.hpp ? ` · 최대 체력 +${eq.hpp}%` : ''}${eq.mpp ? ` · 최대 마력 +${eq.mpp}%` : ''}` : '장비 칸을 눌러 아이템을 고르면 능력치가 더해집니다.';
+    const p = {
+      cls, str: v('c-str') + eq.str + v('c-xstr'), dex: v('c-dex') + eq.dex + v('c-xdex'), int: v('c-int') + eq.int + v('c-xint'),
+      baseHp: v('c-bhp'), baseMp: v('c-bmp'), curHp: v('c-hp'), curMp: v('c-mp'),
+      // 2026-11-28 게임 BaramPlayer.BonusMaxHp·BonusMaxMp (기본 + 장비, 장비 최대 체력·마력 % 포함) — 기술·평타 피해와 회복 계산에 씀
+      bonusHp: (h => Math.max(1, Math.floor(h + Math.trunc(h * eq.hpp / 100))))(Math.max(1, v('c-bhp') + eq.hp)),
+      bonusMp: (m => Math.max(0, Math.floor(m + Math.trunc(m * eq.mpp / 100))))(Math.max(0, v('c-bmp') + eq.mp)),
+      hit: eq.hit + v('c-xhit') + ($('c-bl').checked ? 10 : 0), dam: eq.dam + v('c-xdam') + ($('c-bh').checked ? 5 : 0), skillCrit: eq.sc + v('c-xsc'),
+      meleeCrit: eq.mc + ($('c-siman').checked ? 30 : 0) + ($('c-baekho').checked ? 10 : 0), beastPct: eq.bs, quakePct: eq.qk,
+    };
+    renderHeal(p);
+    // 대상
+    let t, mob = null, tname, immune = '', curseOff = false;
+    const curseSel = $('c-curse').value;
+    let curse = parseInt(curseSel) || 0;
+    const tb = { prot: $('c-prot').checked, aura: $('c-aura').checked, arm: $('c-arm').checked, inv: $('c-kg').checked, hoche: $('c-hoche').checked };
+    const dAcOf = c => c + ($('c-magi').checked ? 40 : 0) + v('c-wcurse');
+    let tNo = null;
+    if (tmode === 'mob') {
+      mob = byName.get($('c-mob').value.trim());
+      if (!mob) { $('c-res').innerHTML = '<tr><td>몬스터 이름을 목록에서 골라 주세요.</td></tr>'; return; }
+      const fl = C.mobFlags(mob.id);
+      if (fl.gen && (curseSel === '40' || curseSel === '60')) { curse = 0; curseOff = true; }
+      t = C.mobTarget(mob.id, dAcOf(curse), { aura: tb.aura });
+      tNo = C.mobTarget(mob.id, dAcOf(curse), {});
+      if (fl.inv) immune = '피해면역';
+      tname = mob.n;
+    } else {
+      if (tb.inv) immune = '피해면역';
+      t = C.pcTarget(v('c-pac'), v('c-ppr'), v('c-pmr'), dAcOf(curse), tb);
+      tNo = C.pcTarget(v('c-pac'), v('c-ppr'), v('c-pmr'), dAcOf(curse), {});
+      tname = '사람·봇';
+    }
+    const sid = +$('c-skill').value;
+    const o = { damRate: v('c-dr'), weaponBonus: v('c-wb'), jin: $('c-jin').checked, para: $('c-para').checked, unleash: $('c-unl').checked, invis: $('c-inv').checked, back: $('c-back').checked, sinjang: $('c-sinjang').checked };
+    let r, label, cost = '';
+    let rNo;
+    if (!sid) { r = C.melee(p, weapon, t, o); rNo = C.melee(p, weapon, tNo, o); label = '평타'; }
+    else {
+      r = C.skill(p, sid, t, o); rNo = C.skill(p, sid, tNo, o); const s = SP.get(sid); label = s.n; cost = s.cost.join(', ');
+      if (mob && C.mobFlags(mob.id).gen && ['화염주', '자무주', '백열주', '뢰진주'].includes(s.n)) immune = '효과 없음';
+      if (mob && mob.id === 1435) immune = '효과 없음';
+      if (mob && mob.id === 1434 && s.n !== '백열장') immune = '효과 없음';
+      const si = C.info(sid);
+      if (si.allMp && p.curMp < si.allMp) cost += ` (현재 마력이 ${fmt(si.allMp)} 이상이어야 사용할 수 있습니다)`;
+      if (si.maxHp && mob && mob.hp > si.maxHp) immune = '걸리지 않음';
+    }
+    const nb = $('c-nb').checked && sid ? 0.3333 : 1;     // 게임 NambukSpellMul·SiegeSpellMul 0.3333, 최소 1 (SpellScaled)
+    const adj = x => nb === 1 ? Math.floor(x) : Math.max(x > 0 ? 1 : 0, Math.floor(x * nb + 0.000001));
+    const rows = [];
+    const hp = mob ? mob.hp : 0;
+    const kills = d => hp && d > 0 ? Math.ceil(hp / d) + '회' : '–';
+    if (immune) rows.push(['결과', immune, '']);
+    else {
+      rows.push(['1회 피해', `${kn(adj(r.lo))} ~ ${kn(adj(r.hi))}`, mob ? kills(adj(r.lo)) + ' (최소 피해 기준)' : '']);
+      rows.push(['평균', kn(adj(r.avg)), mob ? kills(adj(r.avg)) + ' (평균 기준)' : '']);
+      rows.push(['치명타', `${kn(adj(r.crit.lo))} ~ ${kn(adj(r.crit.hi))}`, `확률 ${r.critPct.toFixed(2).replace(/\.?0+$/, '')}%`]);
+      if (!sid) rows.push(['정면 명중률', `${Math.round(r.hit * 100) / 100}%`, '측면 1/2 · 뒤 1/3']);
+    }
+    // 무기 격 (2026-11-07): 일반 공격 때 발동하는 피해 격·마법 격·불길 격의 1회 피해
+    if (wproc && C.proc) {
+      const pr = C.proc(p, wproc, t, o, mob ? mob.hp : 0);
+      if (pr && pr.fire) {
+        rows.push(['격 (불길)', pr.lo == null ? '대상 최대 체력 비례' : kn(pr.lo), `${String(Math.round(pr.sec * 10000) / 10000)}초마다 · 일반 공격 때 발동`]);
+      } else if (pr) {
+        const pn = (pr.near ? '주변 4칸 각각 · ' : '') + (wproc[6] ? `마력 ${fmt(wproc[6])} 소모 · ` : '') + '일반 공격 때 발동';
+        // 남북무한대전·공성전 격 피해 1/3 (2026-11-07, 게임 BaramNambukBotLogic.ProcScaled — 최소 1)
+        const pa = x => $('c-nb').checked ? Math.max(x > 0 ? 1 : 0, Math.floor(x * 0.3333 + 0.000001)) : x;
+        rows.push(['격 피해', `${kn(pa(pr.lo))} ~ ${kn(pa(pr.hi))}`, pn]);
+        rows.push(['격 치명타', `${kn(pa(pr.crit.lo))} ~ ${kn(pa(pr.crit.hi))}`, `확률 ${pr.critPct.toFixed(2).replace(/\.?0+$/, '')}%`]);
+      }
+    }
+    if (!immune && rNo && rNo.avg > 0 && (tb.prot || tb.aura || tb.arm || tb.hoche)) { const red = Math.round((1 - r.avg / rNo.avg) * 1000) / 10; rows.push(['대상 방어 버프', red > 0 ? `받는 피해 ${red}% 감소` : '변화 없음', '']); }
+    if (mob) rows.push(['대상 체력', fmt(mob.hp), `경험치 ${xBoth(mob, kn)}`]);
+    if (cost) rows.push(['소모자원', cost, '']);
+    $('c-res').innerHTML = `<tr><th>${esc(label)} → ${esc(tname)}</th><th></th><th></th></tr>` + rows.map(([a, b, c]) => `<tr><td>${a}</td><td class="n">${esc(b)}</td><td class="note">${esc(c)}</td></tr>`).join('');
+    const notes = [];
+    if (curseOff) notes.push('이 몬스터에게는 저주·혼마술이 통하지 않아 계산에서 뺐습니다.');
+    if (o.unleash && sid) notes.push('도력개방 중에는 공격 마법의 소모 마력이 10배가 됩니다.');
+    if ($('c-nb').checked && (nb !== 1 || (wproc && wproc[0] !== 'FIRE'))) notes.push('남북무한대전·공성전 전장의 기술·격 피해 1/3을 적용했습니다. 승급 차수 차이에 따른 증감은 넣지 않았습니다.');
+    if (tmode === 'pc') notes.push('사람·봇은 공격을 회피할 수 있으며, 회피 확률은 계산에 넣지 않았습니다.');
+    if (tmode === 'mob' && (tb.prot || tb.arm || tb.hoche)) notes.push('보호·무장·호체주술은 사람·봇 대상에만 적용됩니다.');
+    if (tb.inv) notes.push('금강불체는 걸렸을 때(성공 확률 30%) 피해를 받지 않습니다.');
+    $('c-note').textContent = notes.join(' ');
+    // 전투 미리보기
+    $('c-tname').textContent = tname;
+    $('c-tgt').innerHTML = mob && mob.img ? spriteHtml(mob.img, 150, 320) : '<svg width="48" height="96" viewBox="0 0 24 48" aria-hidden="true"><circle cx="12" cy="8" r="6" fill="#5b6577"/><rect x="5" y="15" width="14" height="20" rx="4" fill="#5b6577"/><rect x="6" y="34" width="5" height="13" fill="#5b6577"/><rect x="13" y="34" width="5" height="13" fill="#5b6577"/></svg>';
+    const key = JSON.stringify([label, tname, r && r.lo, r && r.hi, immune, nb]);
+    if (key !== lastKey) { lastKey = key; startPops(immune ? [['immune', immune]] : [['r', adj(r.lo), '최소'], ['r', Math.round(adj(r.avg)), '평균'], ['r', adj(r.hi), '최대'], ['o', adj(r.crit.hi), '치명타']]); }
+  }
+  // 게임 대미지 글자 (BaramDamageTextLogic: 10만 이상 만/억/조, 글자 9px · '해' 11px, 0.8초 동안 위로 뜨며 뒤 절반에서 흐려짐)
+  let popTimer = 0;
+  function glyphs(kind, val) {
+    if (kind === 'immune') {
+      if (val === '피해면역') return ['di_pi', 'di_hae', 'di_myeon', 'di_yeok'];
+      return null;
+    }
+    const s = val >= 100000 ? kn(val) : String(Math.max(0, Math.floor(val)));
+    return [...s].map(ch => ch === '만' ? `d${kind}_man` : ch === '억' ? `d${kind}_eok` : ch === '조' ? `d${kind}_jo` : `d${kind}${ch}`);
+  }
+  function startPops(list) {
+    clearInterval(popTimer);
+    let i = 0;
+    const one = () => {
+      const [kind, val, lab] = list[i % list.length]; i++;
+      const g = glyphs(kind, val);
+      const st = $('c-stage');
+      st.querySelectorAll('.pop').forEach(x => x.remove());
+      const el = document.createElement('div'); el.className = 'pop anim';
+      const sc = kind === 'o' ? 3 * 1.35 : 3;
+      const tg = $('c-tgt').getBoundingClientRect(), sr = st.getBoundingClientRect();
+      el.style.top = Math.max(6, tg.top - sr.top - 11 * sc - 6) + 'px';
+      if (g) el.innerHTML = g.map(n => `<img src="img/dg/${n}.png" alt="" style="height:${11 * sc}px;width:${(n === 'di_hae' ? 11 : 9) * sc}px">`).join('');
+      else el.innerHTML = `<span style="color:#cfd6e3;font-weight:600;font-size:18px">${esc(val)}</span>`;
+      st.appendChild(el);
+      $('c-plabel').textContent = lab || '';
+    };
+    one(); popTimer = setInterval(one, 1100);
+  }
+  document.querySelector('[data-panel="calc"]').addEventListener('input', debounce(calc, 150));
+  document.querySelector('[data-panel="calc"]').addEventListener('change', e => { if (e.target.id === 'c-cls') fillSkills(); calc(); });
+  // 2026-11-15 사용자 "데미지계산기에 값 입력이안돼" → "아래 게임 칸으로 입력": 게임 안 창(MSW WebView)은 키보드가 페이지로 오지 않는다.
+  //   숫자 칸을 누르면 그 칸을 고른 칸으로 표시하고, 게임 창 아래 입력 칸에서 Enter 한 값을 그 칸에 넣는다 (mswSearch → mswCalcInput).
+  //   게임은 값마다 주소를 바꿔 페이지를 새로 읽으므로, 계산기 값·고른 칸을 저장해 두었다가 되살린다.
+  const CK = 'baram-dogam-calc', SK = 'baram-dogam-calc-sel';
+  const cpanel = document.querySelector('[data-panel="calc"]');
+  const cfields = () => [...cpanel.querySelectorAll('input[id],select[id]')];
+  const selSt = document.createElement('style');
+  selSt.textContent = 'input.msw-csel{outline:3px solid var(--gold);outline-offset:1px}';
+  document.head.appendChild(selSt);
+  const saveCalc = () => {
+    try {
+      const o = { tm: tmode };
+      cfields().forEach(el => { o[el.id] = el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value; });
+      localStorage.setItem(CK, JSON.stringify(o));
+    } catch (e) { /* 저장 못 해도 됨 */ }
+  };
+  const markSel = el => {
+    const t = el && el.tagName === 'SELECT' ? (el.closest('.csel') || el) : el;
+    cpanel.querySelectorAll('.msw-csel').forEach(x => { if (x !== t) x.classList.remove('msw-csel'); });
+    if (t) t.classList.add('msw-csel');
+  };
+  try {
+    const o = JSON.parse(localStorage.getItem(CK) || 'null');
+    if (o) {
+      if (o['c-cls'] != null && [...$('c-cls').options].some(op => op.value === o['c-cls'])) { $('c-cls').value = o['c-cls']; fillSkills(); }
+      cfields().forEach(el => {
+        if (!(el.id in o) || el.id === 'c-cls') return;
+        if (el.type === 'checkbox') el.checked = !!o[el.id];
+        else if (el.tagName === 'SELECT') { if ([...el.options].some(op => op.value === o[el.id])) el.value = o[el.id]; }
+        else el.value = o[el.id];
+      });
+      if (o.tm && o.tm !== tmode) { const b = document.querySelector(`[data-tm="${o.tm}"]`); if (b) b.click(); }
+    }
+    const sid = localStorage.getItem(SK);
+    if (sid && $(sid)) markSel($(sid));
+  } catch (e) { /* 저장된 값 없음 */ }
+  cpanel.addEventListener('input', saveCalc);
+  cpanel.addEventListener('change', saveCalc);
+  document.querySelectorAll('[data-tm]').forEach(b => b.addEventListener('click', saveCalc));
+  const pickField = e => {
+    const cs = MSW_ZOOM && e.target.closest && e.target.closest('.csel');
+    const el = (cs && cs.querySelector('select')) || (e.target.closest && e.target.closest('input[type=number]'));
+    if (!el || !cpanel.contains(el)) return;
+    markSel(el);
+    try { localStorage.setItem(SK, el.id); } catch (e2) { /* 저장 못 해도 됨 */ }
+  };
+  cpanel.addEventListener('pointerdown', pickField);
+  cpanel.addEventListener('focusin', pickField);
+  window.mswCalcInput = q => {
+    let id = '';
+    try { id = localStorage.getItem(SK) || ''; } catch (e) { id = ''; }
+    const el = id ? $(id) : null;
+    if (!el || !cpanel.contains(el)) return;
+    // 지시원문: "입력으로도 선택이 가능하면 좋겠습니다! … 아니면 적어도 가나다 순 정렬이라도"
+    if (el.tagName === 'SELECT') {
+      const t = String(q || '').trim().toLowerCase().replace(/\s+/g, '');
+      if (!t) return;
+      const ops = [...el.options], nm = o => o.textContent.toLowerCase().replace(/\s+/g, '');
+      const o = ops.find(x => nm(x) === t) || ops.find(x => nm(x).startsWith(t)) || ops.find(x => nm(x).includes(t));
+      if (!o) return;
+      el.value = o.value;
+      markSel(el);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      saveCalc();
+      return;
+    }
+    const s = String(q || '').replace(/[,\s]/g, '');
+    if (!/^-?\d+(\.\d+)?$/.test(s)) return;
+    el.value = s;
+    markSel(el);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    saveCalc();
+    if (el.scrollIntoView) el.scrollIntoView({ block: 'center' });
+  };
+  calc();
+};
+PICK.calc = null;
+
+route();
+})();
