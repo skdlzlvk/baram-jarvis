@@ -529,8 +529,15 @@ function showItem(o) {
   if (o.src) ob.push(`<div><h3>그 밖의 얻는 방법</h3><ul class="lines">${o.src.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>`);
   parts.push(`<div><h3>얻는 방법</h3><div style="display:grid;gap:10px">${ob.join('')}</div></div>`);
   if (o.mt) parts.push(`<div><h3>재료로 쓰이는 조합</h3><div class="chips">${o.mt.slice(0, 40).map(k => { const r = IT.recipes[k]; return `<a class="chip" href="#recipe-${k}">${esc(N.i[r.s[0][0]] || '')}</a>`; }).join('')}</div></div>`);
-  const wear = ART.wear[o.id] ? `<div><h3>착용 모습</h3><span class="fxbox" style="padding:10px 16px">${artHtml('wear', o.id)}</span></div>` : '';
-  openDetail('items-detail', `<div class="dhead">${artHtml('icon', o.id, 48)}<div><h2${OFF('item', o.id)}>${esc(o.n)}</h2><div class="sub">${BG('item', o.id)} ${esc(o.t)} · 번호 ${o.id}</div></div></div><div class="dbody">${parts.join('')}${wear}</div>`);
+  // 2026-12-11 지시원문: "착용샷도 같이보이게해" — 색이 다른 장비 착용 모습 (게임 '<세트>|s<번호>' 그림)
+  const wcell = (h, t) => `<span style="display:grid;justify-items:center;gap:4px">${h}<span class="sub">${t}</span></span>`;
+  const nw = ART.wear[o.id] ? artHtml('wear', o.id) : '';
+  const sw = ART.shinywear && ART.shinywear[o.id] ? artHtml('shinywear', o.id) : '';
+  const wear = (nw || sw) ? `<div><h3>착용 모습</h3><span class="fxbox" style="padding:10px 16px;display:inline-flex;gap:18px;align-items:flex-end">${sw ? (nw ? wcell(nw, '기본') : '') + wcell(sw, '색이 다른 장비') : nw}</span></div>` : '';
+  // 2026-12-11 색이 다른 장비 아이콘 (게임 BaramDyeIconData 색 번호 4096 아이콘과 같은 그림)
+  const shy = ART.shiny && ART.shiny[o.id] ? `<span title="색이 다른 장비">${artHtml('shiny', o.id, 48)}</span>` : '';
+  const shyBox = shy ? `<div><h3>색이 다른 장비</h3><span class="fxbox" style="padding:10px 16px;display:inline-flex;gap:18px;align-items:flex-end"><span style="display:grid;justify-items:center;gap:4px">${artHtml('icon', o.id)}<span class="sub">기본</span></span><span style="display:grid;justify-items:center;gap:4px">${artHtml('shiny', o.id)}<span class="sub">색이 다른 장비</span></span></span></div>` : '';
+  openDetail('items-detail', `<div class="dhead">${artHtml('icon', o.id, 48)}<div><h2${OFF('item', o.id)}>${esc(o.n)}</h2><div class="sub">${BG('item', o.id)} ${esc(o.t)} · 번호 ${o.id}</div></div></div><div class="dbody">${parts.join('')}${shyBox}${wear}</div>`);
 }
 
 /* ---------- 조합 ---------- */
@@ -918,7 +925,7 @@ INIT.calc = async () => {
       tname = '사람·봇';
     }
     const sid = +$('c-skill').value;
-    const o = { damRate: v('c-dr'), weaponBonus: v('c-wb'), jin: $('c-jin').checked, para: $('c-para').checked, unleash: $('c-unl').checked, invis: $('c-inv').checked, back: $('c-back').checked, sinjang: $('c-sinjang').checked };
+    const o = { damRate: v('c-dr'), weaponBonus: v('c-wb'), jin: $('c-jin').checked, para: $('c-para').checked, unleash: $('c-unl').checked, invis: $('c-inv').checked, back: $('c-back').checked, sinjang: $('c-sinjang').checked, goldgate: $('c-gg').checked, poisoned: $('c-psn').checked, tpara: $('c-tpara').checked };
     let r, label, cost = '';
     let rNo;
     if (!sid) { r = C.melee(p, weapon, t, o); rNo = C.melee(p, weapon, tNo, o); label = '평타'; }
@@ -937,6 +944,11 @@ INIT.calc = async () => {
     const hp = mob ? mob.hp : 0;
     const kills = d => hp && d > 0 ? Math.ceil(hp / d) + '회' : '–';
     if (immune) rows.push(['결과', immune, '']);
+    else if (r.direct) {
+      // 2026-12-19 독기폭발: 방어·능력치 배율 없이 바로 들어가는 피해 (게임 BaramSpell.BurstPlan)
+      rows.push(['상태이상 1초당 피해', kn(r.lo), '마비·절망·저주·혼마술의 남은 시간 1초마다, 마력이 가득 찬 상태 기준']);
+      rows.push(['지속 피해', '대상 상태에 따라 더해짐', '중독·맹독주입·노도성황의 남은 피해를 한 번에 줍니다']);
+    }
     else {
       rows.push(['1회 피해', `${kn(adj(r.lo))} ~ ${kn(adj(r.hi))}`, mob ? kills(adj(r.lo)) + ' (최소 피해 기준)' : '']);
       rows.push(['평균', kn(adj(r.avg)), mob ? kills(adj(r.avg)) + ' (평균 기준)' : '']);
