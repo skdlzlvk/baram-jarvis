@@ -146,6 +146,7 @@ public static class JWin {
 # 2026-12-27: the glyph shapes are drawn at the size they have on screen, so any window size reads (before, only about 1927 wide did),
 # and on windows that are not 16:9 the way the game places its picture is found from the panel itself. Nothing is read from the
 # game's memory and no picture is kept or sent anywhere.
+# 2026-12-28: a click on the HP / MP numbers switches the panel's numbers to a second, smooth font; that one is read too.
 Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @"
 using System;
 using System.IO;
@@ -414,6 +415,330 @@ public static class JStat {
     if (!any || (lastUnit < 3 && digits > 4)) return -1;
     return total + cur;
   }
+  // ---- the second number font (2026-12-28) ----
+  // A click on the HP / MP numbers switches every number of the panel to a smaller, smooth font (pale cream letters with soft
+  // edges, drawn over the bars); another click switches back. Measured on a 1927 wide picture: the digits stand in even steps of
+  // 10.67 units (a unit sign takes two steps), right-aligned at x 1893.6, 17 units high (the unit signs 19). Neighbouring glyphs
+  // touch, so a row is not cut at empty columns: the shapes are laid along the row instead, the cheapest way to cover all its ink.
+  // Each shape: its width at 1927, then 20 rows of that many points, each how much cream it holds (hex, 0 none to f all).
+  const int BH = 20;
+  static readonly string[] ShapeB = {
+    "0,10,0039aaa8210159aaa84118721113973b910003b93b910003b93b910002b93b910002b93b900002b93b900002b93b900002b93b910003b93b910003b93b900003b93b900003b93b910002b91676666675005efffb30002666641000000000000000110000",
+    "1,4,28c4acc47bd507d407d406d407d507d407d507d507d507d507d507d407d407d50252111011100111",
+    "2,9,0399a9611159999731871111484b800015a6b800014a64300014a60000015951100178411112475101117b400013676200005c611110775310110b80000121b80000011ba6555553beeeeeed6455556552000001101000001101",
+    "3,10,0149aaa711137bbbb9524a722225a75c800004c95c800004c925300004c900001225a700016aa841000159985200000114a700000004c901000004c938500004c95c800004c95c800003c93776666785017efffb20003666641100000000010000000000",
+    "4,10,000014ab3000005cdb2000007ffb3000007ffb30003877bb30005d719b30005d719b301369419b303a82119b303b91019b303ba212ac403bdaaadda628bbbbdec7012223ac510000009b300000019b300000004510000000111100000011110000001111",
+    "5,10,17999999963bdbaaaaa62ba21111103b910000003b910000002b910000002ba32221002bdbbbb8202bdaaaa9632ba21113b915400003ca00000003ca00000003b902200003b929700003b91676666685005efffb30002666651000000000000001100000",
+    "6,10,0039aa97200159aaa84128821113963b910001653b910110003b921000003ba43221002acaaaa8202ab98997522a921113a83b910003b93b910003b93b910003b93b910003b93b910003b91676566675005deeeb30002566651000011101110001110000",
+    "7,10,6999999995adcbaabcd89b521126c8ab301114c8ab301114c834211115c800111235a70000038842000004b920000004b92000025774100004ba20000004ba20000004ba20000004ba20000004ba20000004ba3000000144100000000000000000000000",
+    "8,10,0038999720014999984118721113963b910003b93b900002b93b900002b929822213971359aaa841145888875229811113973b900003b93b910002b93b910002b92b910002b92b900002b91676555675005deeeb30002555641000000000000000000000",
+    "9,10,00399997200159a9a84119821113973ba10003b93b900003b93b900003b92b900003b93b900003b917744446b8005ccccdd800277778d900000003b900000002b902100003b929700002b91675555675005deeeb30002556651000000000000000000000",
+    "M,19,3899999aaa8300493003bcaaaaaacc4005d5003b92111128c4005d5003c80000007c5006e6003c80000007c4006e5003b80000007c4006eb883b80000007c4006edcc3b80000007c4006d8333ba4444449c4005d5003bdccccccdc4005d500157777777762006d600000000000000006e600000000000000006e600101310000000004a400105b500000000002000106e600000000000000006e600000000000000006eb88888888888300005ccccccccccccc5000013344444443333100",
+    "E,18,0038999998420005830147888888420006a21772100002860007a23aa2000002bb656bc43aa2000005beeeeec33aa2000005bb655ac32883211115a80007b30259aaaaa9520007c30027888887100007b31000000333220007b31000000222220003510000011000001100100028999999999999831039aaaaaaaaaaacc41001222112222218c40000000000000007c40000000000000008c40000000000000007c40000000001110007a3000000000111000131"
+  };
+  sealed class BShape { public char Ch; public int W; public double[] A; public double Ext; }
+  static BShape[] bShapes;
+  static BShape[] BShapes() {
+    if (bShapes != null) return bShapes;
+    List<BShape> o = new List<BShape>();
+    foreach (string s in ShapeB) {
+      string[] f = s.Split(',');
+      BShape q = new BShape(); q.Ch = f[0][0]; q.W = int.Parse(f[1]); q.A = new double[q.W * BH];
+      for (int i = 0; i < q.A.Length; i++) q.A[i] = Convert.ToInt32(f[2].Substring(i, 1), 16) / 15.0;
+      q.Ext = Ext(q.A, q.W, BH, 0, q.W);
+      o.Add(q);
+    }
+    bShapes = o.ToArray(); return bShapes;
+  }
+  // how much of the letters' cream a point holds (0 none, 1 all; at their edges the letters are mixed with what is behind them).
+  // Behind them are red, black, blue and brown: the blue part tells the cream from red, black and brown, and red less blue tells
+  // it from the blues.
+  static double Al(Pix p, int x, int y) {
+    int r = p.R(x, y), b = p.B(x, y);
+    double a = Math.Min((b - 10) / 156.0, (r - b + 70) / 146.0);
+    return a < 0 ? 0 : a > 1 ? 1 : a;
+  }
+  static double Median(double[] v, int n) {
+    if (n <= 0) return 0;
+    double[] c = new double[n]; Array.Copy(v, c, n); Array.Sort(c);
+    return n % 2 == 1 ? c[n / 2] : 0.5 * (c[n / 2 - 1] + c[n / 2]);
+  }
+  // a shape drawn at w x h points, moved sx points across (a fraction): each point the mean of the shape under it
+  static double[] Fit(double[] s, int sw, int sh, int w, int h, double sx) {
+    double[] o = new double[w * h];
+    for (int y = 0; y < h; y++) {
+      double ya = (double)y * sh / h, yb = (double)(y + 1) * sh / h;
+      for (int x = 0; x < w; x++) {
+        double xa = (x - sx) * sw / w, xb = (x + 1 - sx) * sw / w, sum = 0;
+        for (int yy = (int)ya; yy < yb && yy < sh; yy++) {
+          double fy = Math.Min(yb, yy + 1) - Math.Max(ya, yy);
+          for (int xx = (int)Math.Floor(xa); xx < xb; xx++) if (xx >= 0 && xx < sw) sum += s[yy * sw + xx] * fy * (Math.Min(xb, xx + 1) - Math.Max(xa, xx));
+        }
+        o[y * w + x] = sum * w * h / ((double)sw * sh);
+      }
+    }
+    return o;
+  }
+  // the width of the ink in columns x0..x1-1 of a map: the columns holding at least 30 percent of the fullest one
+  static double Ext(double[] a, int w, int h, int x0, int x1) {
+    double mx = 0; double[] c = new double[Math.Max(0, x1 - x0)];
+    for (int x = x0; x < x1; x++) { double s = 0; if (x >= 0 && x < w) for (int y = 0; y < h; y++) s += a[y * w + x]; c[x - x0] = s; if (s > mx) mx = s; }
+    int l = -1, r = -1;
+    for (int i = 0; i < c.Length; i++) if (c[i] >= 0.3 * mx && mx > 0) { if (l < 0) l = i; r = i; }
+    return l < 0 ? 0 : r - l + 1;
+  }
+  // points that differ between the map (rows y0.., columns wx0..wx1-1) and a shape whose left edge is at column sx
+  static double Cost(double[] a, int w, int h, int wx0, int wx1, int y0, double[] s, int sx, int sw, int sh, out double both) {
+    double c = 0, t = 0;
+    for (int y = 0; y < sh; y++) {
+      int yy = y0 + y; bool inside = yy >= 0 && yy < h;
+      for (int x = wx0; x < wx1; x++) {
+        double va = inside && x >= 0 && x < w ? a[yy * w + x] : 0;
+        double vs = x >= sx && x < sx + sw ? s[y * sw + x - sx] : 0;
+        c += Math.Abs(va - vs); t += va + vs;
+      }
+    }
+    both = t; return c;
+  }
+  public static StringBuilder DbgB = null;
+  public static double[] LastMap; public static int LastW, LastH, LastTop; public static List<int[]> LastGl; public static List<int> LastWidths;
+  // the same over exactly the shape's columns (left edge x0, top row y0)
+  static double CostAt(double[] a, int w, int h, int x0, int y0, double[] s, int sw, int sh, double limit) {
+    double c = 0;
+    for (int y = 0; y < sh; y++) {
+      int yy = y0 + y, rs = y * sw;
+      if (yy < 0 || yy >= h) { for (int x = 0; x < sw; x++) c += s[rs + x]; }
+      else { int ra = yy * w + x0; for (int x = 0; x < sw; x++) { double d = a[ra + x] - s[rs + x]; c += d < 0 ? -d : d; } }
+      if (c > limit) return c;
+    }
+    return c;
+  }
+  public sealed class BRow { public string Text = "", Raw = "", Why = ""; public int Left, Right, Top = -1; public double Worst = 9, Gap = -9, Kx, After; public bool Clean; }
+  // largest distance of a glyph from its shape (points that differ / ink of both), and the least lead of that shape over every other
+  public static double MatchMaxB = 0.30, MatchGapB = 0.03;
+  static readonly double[] Sub = { -0.33, 0, 0.33 };
+  // what a glyph costs by itself (per unit of height): so that one glyph is not read as two
+  public static double GlyphCost = 2.0;
+  // the most cream a point after the last glyph may hold
+  public static double AfterMax = 0.5;
+  // One row in the second font. x0, y0, w, h: the box in picture points; kx, ky: the picture's scale across and down (1 = 1927 wide);
+  // right: where the text should end (x 1893.5 on the 1927 picture); pos: the position row (two 4-digit numbers) instead of a value.
+  // Text is "" unless the row reads cleanly: every glyph close to its shape and clearly closer than to any other, the glyphs in their
+  // even steps (a unit sign two steps; in the position row one wide gap between the numbers), the last one ending where the text
+  // should, the text wholly inside the box.
+  // the readings of one picture, by box (a search of the ways of placing asks for nearly the same boxes many times)
+  static Pix bCacheP; static Dictionary<string, BRow> bCache = new Dictionary<string, BRow>();
+  static BRow RowB(Pix p, int x0, int y0, int w, int h, double kx, double ky, double right, int kind) {
+    if (bCacheP != p) { bCacheP = p; bCache.Clear(); }
+    string key = x0 + "," + y0 + "," + w + "," + h + "," + kind + "," + Rnd(kx * 1000) + "," + Rnd(ky * 1000) + "," + Rnd(right * 10);
+    BRow got;
+    if (DbgB == null && bCache.TryGetValue(key, out got)) return got;
+    got = RowB1(p, x0, y0, w, h, kx, ky, right, kind);
+    if (bCache.Count > 400) bCache.Clear();
+    bCache[key] = got;
+    return got;
+  }
+  static BRow RowB1(Pix p, int x0, int y0, int w, int h, double kx, double ky, double right, int kind) {
+    bool pos = kind == 3;
+    BRow res = new BRow();
+    if (x0 < 0 || y0 < 0 || w < 8 || h < 8 || x0 + w > p.W || y0 + h > p.H) return res;
+    // a few points more on the right: so that a box placed too far left does not read the start of a number as all of it
+    w = Math.Min(p.W - x0, w + Math.Max(3, Rnd(7 * kx)));
+    // the cream, less what each row holds anyway (the bars' bands, the brown's grain)
+    double[] a = new double[w * h], line = new double[w];
+    for (int y = 0; y < h; y++) {
+      for (int x = 0; x < w; x++) line[x] = Al(p, x0 + x, y0 + y);
+      double m = Median(line, w);
+      for (int x = 0; x < w; x++) a[y * w + x] = Math.Max(0, line[x] - m);
+    }
+    // the text: the rows with at least 40 percent of the most ink; then each column less what it holds above and below the text
+    // (the panel's frame lines)
+    double[] rs = new double[h]; double mx = 0;
+    for (int y = 0; y < h; y++) { double s = 0; for (int x = 0; x < w; x++) s += a[y * w + x]; rs[y] = s; if (s > mx) mx = s; }
+    if (mx < 4 * kx) { res.Why = "no ink"; return res; }
+    int t0 = -1, t1 = -1;
+    for (int y = 0; y < h; y++) if (rs[y] >= 0.4 * mx) { if (t0 < 0) t0 = y; t1 = y; }
+    if (t1 - t0 + 1 < 13 * ky - 1 || t1 - t0 + 1 > 21 * ky + 2) { res.Why = "height"; return res; }
+    if (t0 < 1 || t0 + Rnd(17 * ky) > h - 1) { res.Why = "cut"; return res; }
+    List<int> other = new List<int>();
+    for (int y = 0; y < h; y++) if (y < t0 - 1 || y > t1 + 1) other.Add(y);
+    if (other.Count >= 3) {
+      double[] cv = new double[other.Count];
+      for (int x = 0; x < w; x++) {
+        for (int i = 0; i < other.Count; i++) cv[i] = a[other[i] * w + x];
+        double m = Median(cv, cv.Length);
+        if (m > 0) for (int y = 0; y < h; y++) a[y * w + x] = Math.Max(0, a[y * w + x] - m);
+      }
+    }
+    res.Top = t0;
+    // what is behind the text tells the rows apart (all of them have the same letters): the HP bar is red (or black where it is
+    // empty), the MP bar blue (dark blue where empty), the rest of the panel brown
+    {
+      List<int> br = new List<int>(), bg = new List<int>(), bb = new List<int>();
+      for (int y = t0; y <= t1; y++) for (int x = 0; x < w; x += 2) if (Al(p, x0 + x, y0 + y) < 0.1) { br.Add(p.R(x0 + x, y0 + y)); bg.Add(p.G(x0 + x, y0 + y)); bb.Add(p.B(x0 + x, y0 + y)); }
+      if (br.Count < 10) { res.Why = "no ground"; return res; }
+      br.Sort(); bg.Sort(); bb.Sort();
+      int R = br[br.Count / 2], G = bg[bg.Count / 2], B = bb[bb.Count / 2];
+      bool red = (R >= 40 && G <= 0.45 * R && B <= 0.3 * R) || R + G + B < 60, blue = B >= R + 15, brown = R >= 40 && G >= 0.3 * R && G <= 0.8 * R && B < 0.5 * R;
+      if (kind == 0 ? !red : kind == 1 ? !blue : !brown) { res.Why = "ground " + R + "," + G + "," + B; return res; }
+    }
+    // on a picture larger than 1927 wide the map is first brought down to that size (the shapes were measured there)
+    double sx = Math.Max(1, kx), sy = Math.Max(1, ky);
+    if (sx > 1 || sy > 1) {
+      int w2 = Math.Max(8, Rnd(w / sx)), h2 = Math.Max(8, Rnd(h / sy));
+      a = Fit(a, w, h, w2, h2, 0); sx = (double)w / w2; sy = (double)h / h2; w = w2; h = h2;
+      kx /= sx; ky /= sy; t0 = Math.Max(0, Rnd(t0 / sy));
+    }
+    int th = Math.Max(6, Rnd(BH * ky));
+    double[] cs = new double[w];
+    for (int x = 0; x < w; x++) { double s = 0; for (int y = Math.Max(0, t0 - 2); y < Math.Min(h, t0 + th + 2); y++) s += a[y * w + x]; cs[x] = s; }
+    // glyphs are laid only up to the expected end (past it the panel's frame and the bars' ends hold a little cream)
+    int rEnd = Math.Min(w - 1, Rnd((right - x0) / sx - 0.5));
+    int c0 = -1, c1 = -1;
+    for (int x = 0; x <= rEnd; x++) if (cs[x] >= 0.5) { if (c0 < 0) c0 = x; c1 = x; }
+    if (c0 < 0) { res.Why = "no ink"; return res; }
+    c0 = Math.Max(0, c0 - 1); c1 = Math.Min(w - 1, c1 + 1);
+    int n = c1 - c0 + 1;
+    // the shapes at this size (each also a point narrower and wider, and a third of a point either way)
+    BShape[] sh = BShapes();
+    List<double[]> fs = new List<double[]>(); List<int> fw = new List<int>(), fc = new List<int>();
+    for (int i = 0; i < sh.Length; i++) {
+      int bw = Math.Max(2, Rnd(sh[i].W * kx));
+      for (int d = -1; d <= 1; d++) {
+        int ww = bw + d; if (ww < 2) continue;
+        foreach (double s3 in Sub) { fs.Add(Fit(sh[i].A, sh[i].W, BH, ww, th, s3)); fw.Add(ww); fc.Add(i); }
+      }
+    }
+    // the shapes' top row: where the rows' ink lines up best with the digits' rows (near the first row of the text)
+    double[] prof = new double[th];
+    for (int v = 0; v < fs.Count; v++) if (sh[fc[v]].Ch != 'M' && sh[fc[v]].Ch != 'E') for (int y = 0; y < th; y++) for (int x = 0; x < fw[v]; x++) prof[y] += fs[v][y * fw[v] + x];
+    int top = t0; double bestC = -1;
+    for (int o = t0 - 3; o <= t0 + 3; o++) {
+      double c = 0;
+      for (int y = 0; y < th; y++) { int yy = o + y; if (yy < 0 || yy >= h) continue; double r = 0; for (int x = c0; x <= c1; x++) r += a[yy * w + x]; c += r * prof[y]; }
+      if (c > bestC) { bestC = c; top = o; }
+    }
+    // the cheapest cover of columns c0..c1: a column left out costs its ink, a shape the points that differ under it and a little more
+    double[] best = new double[n + 1]; int[] from = new int[n + 1], what = new int[n + 1];
+    for (int i = 1; i <= n; i++) best[i] = double.MaxValue;
+    double gc = GlyphCost * ky;
+    for (int x = 0; x < n; x++) {
+      if (best[x] == double.MaxValue) continue;
+      double sk = best[x] + cs[c0 + x];
+      if (sk < best[x + 1]) { best[x + 1] = sk; from[x + 1] = x; what[x + 1] = -1; }
+      for (int v = 0; v < fs.Count; v++) {
+        int ww = fw[v]; if (x + ww > n) continue;
+        double lim = best[x + ww] - best[x] - gc; if (lim <= 0) continue;
+        double c = best[x] + gc + CostAt(a, w, h, c0 + x, top, fs[v], ww, th, lim);
+        if (c < best[x + ww]) { best[x + ww] = c; from[x + ww] = x; what[x + ww] = v; }
+      }
+    }
+    List<int[]> gl = new List<int[]>();     // {left column, shape}
+    bool clean = true; double run = 0;
+    for (int e = n; e > 0; ) {
+      int f = from[e];
+      if (what[e] >= 0) { gl.Add(new int[] { c0 + f, what[e] }); run = 0; }
+      else if (gl.Count > 0 && cs[c0 + f] >= 1.5 * ky) { run += cs[c0 + f]; if (run >= 8 * ky) clean = false; }   // a glyph's ink left out (before the last glyph)
+      e = f;
+    }
+    gl.Reverse();
+    // a last 1 closer than three quarters of a step to the glyph before it is the end of the bar behind (the MP bar's end has a
+    // light edge there), not a digit; without it the number must still end where it should
+    if (gl.Count >= 2 && sh[fc[gl[gl.Count - 1][1]]].Ch == '1') {
+      int[] g1 = gl[gl.Count - 1], g0 = gl[gl.Count - 2];
+      double l0 = g0[0] - (sh[fc[g0[1]]].Ch == '1' ? 3.5 * kx : 0), l1 = g1[0] - 3.5 * kx;
+      bool unit0 = sh[fc[g0[1]]].Ch == 'M' || sh[fc[g0[1]]].Ch == 'E';
+      if ((l1 - l0) / (10.667 * kx) < (unit0 ? 1.5 : 0.75)) gl.RemoveAt(gl.Count - 1);
+    }
+    LastMap = a; LastW = w; LastH = h; LastTop = top; LastGl = gl; LastWidths = new List<int>(); foreach (int[] g in gl) LastWidths.Add(fw[g[1]]);
+    if (gl.Count == 0) { res.Why = "no glyph"; return res; }
+    // ink after the last glyph (past its soft edge): the number goes on beyond the box
+    // (the strongest point there, in the text's rows: the start of a 7 is only its top stroke)
+    double afterMax = 0;
+    {
+      int[] lg = gl[gl.Count - 1]; int e = lg[0] + fw[lg[1]] + Math.Max(1, Rnd(1.5 * kx));
+      int ya = Math.Max(0, top - 1), yb = Math.Min(h - 1, top + Rnd(19 * ky) + 1);
+      for (int x = e; x < w; x++) for (int y = ya; y <= yb; y++) afterMax = Math.Max(afterMax, a[y * w + x]);
+    }
+    res.After = afterMax;
+    bool after = afterMax >= AfterMax;
+    StringBuilder tx = new StringBuilder(); List<double> kxs = new List<double>();
+    double worst = 0, lead = 9;
+    for (int gi = 0; gi < gl.Count; gi++) {
+      int[] g = gl[gi]; int v = g[1], gx = g[0], ww = fw[v];
+      tx.Append(sh[fc[v]].Ch);
+      // every shape tried over the same columns (one more each side), at every width, place and height (a row either way) that
+      // fits: this one must be close, and the best other one clearly worse
+      int l = gx - 1, r = gx + ww + 1; double[] dc = new double[sh.Length];
+      for (int i = 0; i < dc.Length; i++) dc[i] = 9;
+      for (int u = 0; u < fs.Count; u++) {
+        for (int ux = l; ux + fw[u] <= r; ux++) for (int dy = -1; dy <= 1; dy++) {
+          double t, c = Cost(a, w, h, l, r, top + dy, fs[u], ux, fw[u], th, out t); c /= Math.Max(1e-9, t);
+          if (c < dc[fc[u]]) dc[fc[u]] = c;
+        }
+      }
+      int bi = -1; double b2 = 9;
+      for (int i = 0; i < dc.Length; i++) if (i != fc[v] && dc[i] < b2) { b2 = dc[i]; bi = i; }
+      worst = Math.Max(worst, dc[fc[v]]);
+      lead = Math.Min(lead, b2 - dc[fc[v]]);
+      if (sh[fc[v]].Ch == '1') {
+        // a 1 is narrow: over its own columns a 4 whose thin left strokes had faded read as a 1, those strokes left out between it
+        // and the glyph before (2026-12-28 test). So it must also win over all the columns between its neighbours
+        double cl = gx - 3.5 * kx;
+        int l1 = gi > 0 ? gl[gi - 1][0] + fw[gl[gi - 1][1]] : (int)Math.Floor(cl);
+        int r1 = gi + 1 < gl.Count ? gl[gi + 1][0] : (int)Math.Ceiling(cl + 10.667 * kx);
+        l1 = Math.Min(l1, gx - 1); r1 = Math.Max(r1, gx + ww + 1);
+        double[] dd = new double[sh.Length];
+        for (int i = 0; i < dd.Length; i++) dd[i] = 9;
+        for (int u = 0; u < fs.Count; u++) {
+          for (int ux = l1; ux + fw[u] <= r1; ux++) for (int dy = -1; dy <= 1; dy++) {
+            double t, c = Cost(a, w, h, l1, r1, top + dy, fs[u], ux, fw[u], th, out t); c /= Math.Max(1e-9, t);
+            if (c < dd[fc[u]]) dd[fc[u]] = c;
+          }
+        }
+        double o2 = 9;
+        for (int i = 0; i < dd.Length; i++) if (i != fc[v] && dd[i] < o2) o2 = dd[i];
+        lead = Math.Min(lead, o2 - dd[fc[v]]);
+        if (DbgB != null) DbgB.Append("[cell ").Append(dd[fc[v]].ToString("0.00")).Append('/').Append(o2.ToString("0.00")).Append(']');
+      }
+      if (DbgB != null) DbgB.Append(' ').Append(sh[fc[v]].Ch).Append(dc[fc[v]].ToString("0.00")).Append(bi >= 0 ? sh[bi].Ch : '?').Append(b2.ToString("0.00"));
+      double ex = Ext(a, w, h, gx - 1, gx + ww + 1);
+      if (sh[fc[v]].Ext > 0 && ex > 0) kxs.Add(ex / sh[fc[v]].Ext);
+    }
+    res.Worst = worst; res.Gap = lead;
+    if (kxs.Count > 0) { kxs.Sort(); res.Kx = kxs[kxs.Count / 2] * sx; }
+    // the picture's scale across from the steps (a digit one step, a unit sign two): the left edges of the first and last glyph
+    if (!pos && gl.Count >= 3) {
+      double units = 0;
+      for (int i = 0; i + 1 < gl.Count; i++) { char ch = sh[fc[gl[i][1]]].Ch; units += ch == 'M' || ch == 'E' ? 2 : 1; }
+      char c0c = sh[fc[gl[0][1]]].Ch, c1c = sh[fc[gl[gl.Count - 1][1]]].Ch;
+      double la = gl[0][0] - (c0c == '1' ? 3.5 * kx : 0), lb = gl[gl.Count - 1][0] - (c1c == '1' ? 3.5 * kx : 0);
+      if (units > 0 && lb > la) res.Kx = (lb - la) / (units * 10.667) * sx;
+    }
+    int[] lastG = gl[gl.Count - 1];
+    res.Raw = tx.ToString(); res.Left = x0 + Rnd(gl[0][0] * sx); res.Right = x0 + Rnd((lastG[0] + fw[lastG[1]]) * sx); res.Clean = clean;
+    string txt = res.Raw;
+    if (!clean) { res.Why = "ink left out"; return res; }
+    if (after) { res.Why = "ink after"; return res; }
+    if (worst > MatchMaxB) { res.Why = "far"; return res; }
+    if (lead < MatchGapB) { res.Why = "close"; return res; }
+    if (Math.Abs(res.Right - right) > 1.5 * kx * sx + 1.5) { res.Why = "end"; return res; }
+    // the steps: the left edges (a 1 stands 3.5 units into its place) a step apart, two after a unit sign
+    double P = 10.667 * kx; int wide = 0, wideAt = -1;
+    for (int i = 0; i + 1 < gl.Count; i++) {
+      double l0 = gl[i][0] - (txt[i] == '1' ? 3.5 * kx : 0), l1 = gl[i + 1][0] - (txt[i + 1] == '1' ? 3.5 * kx : 0), d = (l1 - l0) / P;
+      bool unit = txt[i] == 'M' || txt[i] == 'E';
+      if (unit ? d >= 1.75 && d <= 2.25 : d >= 0.75 && d <= 1.3) continue;
+      if (pos && !unit && d >= 2.4 && d <= 3.5) { wide++; wideAt = i; continue; }
+      res.Why = "step " + i + " " + d.ToString("0.00"); return res;
+    }
+    if (pos) {
+      if (txt.Length != 8 || wide != 1 || wideAt != 3) { res.Why = "not a position"; return res; }
+      foreach (char c in txt) if (c < '0' || c > '9') { res.Why = "not a position"; return res; }
+    } else if (wide != 0 || Value(txt) < 0) { res.Why = "not a number"; return res; }
+    res.Text = txt;
+    return res;
+  }
   static readonly double[] RowY = { 910, 940, 969 }, RowH = { 29, 28, 30 };
   // ink of the number font just outside a box: there is none beside a box in its right place (a box one glyph off still read a
   // whole number, 2026-12-27 test)
@@ -438,14 +763,19 @@ public static class JStat {
     }
     double w; return shapeW.TryGetValue(c, out w) ? w : 0;
   }
+  // the last Rows read a row in the second font; how many green glyphs it found; whether it saw the second font's letters at all
+  static bool rowsB, rowsBSeen; static int rowsA;
+  // glyphs read in the three rows (a number cut short by a box placed too far left has fewer)
+  static int Glyphs(string[] raw) { int n = 0; foreach (string t in raw) if (t != null) n += t.StartsWith("b:") ? t.Length - 2 : t.Length; return n; }
   static long[] Rows(Pix p, int kind, double m, string[] raw, bool[] ok) {
     long[] v = new long[3];
     List<double> kx = new List<double>();
+    rowsB = false; rowsBSeen = false; rowsA = 0;
     for (int i = 0; i < 3; i++) {
       double[] r = Map(kind, m, p.W, p.H, 1668, RowY[i], 232, RowH[i], true, true);
       int x0 = Rnd(r[0]), y0 = Rnd(r[1]), w = Rnd(r[2]), h = Rnd(r[3]); double k = r[4], ky = r[3] / RowH[i];
       List<Piece> ps = Pieces(p, x0, y0, w, h, k, false);
-      raw[i] = Text(ps); v[i] = Value(raw[i]); Note(ps);
+      raw[i] = Text(ps); v[i] = Value(raw[i]); Note(ps); rowsA += ps.Count;
       foreach (Piece q in ps) { double mw = MeanW(q.Ch); if (mw > 0) kx.Add(q.W / mw); }
       bool c = ps.Count > 0;
       foreach (Piece q in ps) {
@@ -455,6 +785,14 @@ public static class JStat {
       if (c) { Piece last = ps[ps.Count - 1]; if (Math.Abs(last.X + last.W - (r[0] + 224 * k)) > 6 * k + 1) c = false; }
       if (c && (Ink(p, x0 - Rnd(12 * k), y0, Rnd(12 * k), h, false) || Ink(p, x0 + w, y0, Rnd(12 * k), h, false))) c = false;
       ok[i] = c;
+      if (ps.Count == 0) {
+        // none of the green glyphs: the row may be in the other font (a click on the numbers switches to it, 2026-12-28), right-
+        // aligned at x 1893.5; RowB checks the row by itself (every glyph close to its shape, the steps, the end, what is behind)
+        double[] rb = Map(kind, m, p.W, p.H, 1740, RowY[i], 154, RowH[i], true, true);
+        BRow b = RowB(p, Rnd(rb[0]), Rnd(rb[1]), Rnd(rb[2]), Rnd(rb[3]), rb[4], rb[3] / RowH[i], rb[0] + 153.5 * rb[4], i);
+        if (b.Raw.Length > 0) { raw[i] = "b:" + b.Raw; rowsBSeen = true; }
+        if (b.Text.Length > 0) { v[i] = Value(b.Text); ok[i] = v[i] >= 0; if (b.Kx > 0) kx.Add(b.Kx); rowsB = true; }
+      }
     }
     if (kx.Count > 0) { kx.Sort(); rowsKx = kx[kx.Count / 2]; } else rowsKx = 0;
     return v;
@@ -474,13 +812,20 @@ public static class JStat {
   static long[] Find(Pix p, string[] raw) {
     int bk = LayK < 0 ? 3 : LayK; double bm = LayM; bool[] ok = new bool[3];
     long[] first = Rows(p, bk, bm, raw, ok);
-    if (Good(first, ok)) { LayK = bk; LayM = bm; okW = p.W; okH = p.H; scanAt = DateTime.MinValue; return first; }
-    bool sure = Sure(p);
-    for (int i = 0; i < 3; i++) if (!ok[i] || !sure) first[i] = -1;
     double ra = p.W / RW, rb = p.H / RH;
-    if (Math.Abs(ra / rb - 1) <= 0.012 || DateTime.Now < scanAt) return first;          // a 16:9 picture: every way gives the same places
+    bool square = Math.Abs(ra / rb - 1) <= 0.012;          // a 16:9 picture: every way gives the same places
+    bool firstGood = Good(first, ok), firstB = rowsB, firstBSeen = rowsBSeen; int firstA = rowsA;
+    // In the second font a box placed too far left can read the start of each number as all of it (the box's end falls between two
+    // glyphs, 2026-12-28 test), so on a picture that is not 16:9 the way is kept only after the others were tried too: the way
+    // that reads the most glyphs wins (as before, a way kept at this size is not searched again)
+    if (firstGood && (!firstB || square || (p.W == okW && p.H == okH))) { LayK = bk; LayM = bm; okW = p.W; okH = p.H; scanAt = DateTime.MinValue; return first; }
+    string[] firstRaw = (string[])raw.Clone(); double firstKx = rowsKx;
+    bool sure = Sure(p);
+    if (!firstGood) for (int i = 0; i < 3; i++) if (!ok[i] || !sure) first[i] = -1;
+    if (!firstGood && (square || DateTime.Now < scanAt)) return first;
     string[] tmp = new string[3]; bool[] ok2 = new bool[3];
-    const int n = 20;
+    // (when the rows showed the second font's letters and none of the green glyphs, fewer steps: those rows cost more to read)
+    int n = firstA == 0 && firstBSeen ? 6 : 20;
     bool[] good = new bool[n + 1];
     for (int i = 0; i <= n; i++) { long[] v = Rows(p, 2, (double)i / n, tmp, ok2); good[i] = Good(v, ok2); }
     int lo = -1, hi = -2;
@@ -499,14 +844,21 @@ public static class JStat {
     // Two ways can both read right when they put the rows in the same places (a stretched picture, and one stuck to a corner with
     // the larger ratio, on a window taller than 16:9); they differ across, so the glyphs' widths pick the way (the item panel the
     // page docks onto is placed with it). An earlier way in the list stays unless a later one fits clearly better.
-    long[] best = null; string[] bestRaw = null; int[] bestC = null; double bestFit = double.MaxValue;
+    long[] best = null; string[] bestRaw = null; int[] bestC = null; double bestFit = double.MaxValue; int bestLen = 0;
+    if (firstGood) {
+      double kc = Map(bk, bm, p.W, p.H, 0, 0, 1, 1, true, true)[4];
+      best = first; bestRaw = firstRaw; bestC = new int[] { bk, Rnd(bm * 100) }; bestLen = Glyphs(firstRaw);
+      bestFit = firstKx > 0 ? Math.Abs(Math.Log(firstKx / kc)) : 0;
+    }
     foreach (int[] c in cand) {
       if (c[0] == bk && (c[0] != 2 || Math.Abs(c[1] / 100.0 - bm) < 0.005)) continue;
       long[] v = Rows(p, c[0], c[1] / 100.0, tmp, ok2);
       if (!Good(v, ok2)) continue;
       double kc = Map(c[0], c[1] / 100.0, p.W, p.H, 0, 0, 1, 1, true, true)[4];
       double fit = rowsKx > 0 ? Math.Abs(Math.Log(rowsKx / kc)) : 0;
-      if (fit < bestFit - 0.01) { bestFit = fit; best = v; bestRaw = (string[])tmp.Clone(); bestC = c; }
+      int len = Glyphs(tmp);
+      bool better = best == null || (rowsB && len > bestLen) || ((!rowsB || len == bestLen) && fit < bestFit - 0.01);
+      if (better) { bestFit = fit; best = v; bestRaw = (string[])tmp.Clone(); bestC = c; bestLen = len; }
     }
     if (best != null) { LayK = bestC[0]; LayM = bestC[1] / 100.0; okW = p.W; okH = p.H; Array.Copy(bestRaw, raw, 3); scanAt = DateTime.MinValue; return best; }
     scanAt = DateTime.Now.AddSeconds(ScanWait);
@@ -838,6 +1190,12 @@ public static class JStat {
     int px0 = Rnd(r[0]), py0 = Rnd(r[1]), pw = Rnd(r[2]), ph = Rnd(r[3]), sw = Rnd(12 * r[4]);
     if (t.Length == 8 && t.IndexOf('?') < 0 && Math.Abs(pp[7].X + pp[7].W - (r[0] + 194 * r[4])) <= 6 * r[4] + 1 && Sure(p)
         && !Ink(p, px0 - sw, py0, sw, ph, true) && !Ink(p, px0 + pw, py0, sw, ph, true)) { x = int.Parse(t.Substring(0, 4)); y = int.Parse(t.Substring(4, 4)); }
+    if (x < 0 && Sure(p)) {
+      // the other number font (2026-12-28): the same two numbers, right-aligned at x 1893.5
+      double[] rb = MapNow(p.W, p.H, 1740, 1028, 154, 29, true, true);
+      BRow b = RowB(p, Rnd(rb[0]), Rnd(rb[1]), Rnd(rb[2]), Rnd(rb[3]), rb[4], rb[3] / 29.0, rb[0] + 153.5 * rb[4], 3);
+      if (b.Text.Length == 8) { x = int.Parse(b.Text.Substring(0, 4)); y = int.Parse(b.Text.Substring(4, 4)); }
+    }
     // the name is centred over the play field (letters at y 8-25 around x 734 on a 1927x1084 picture); the strip's ornaments have no white
     double[] ft = FieldTop(p.W, p.H, 0); double k = ft[2];
     int bx = Math.Max(0, Rnd(ft[0] - 204 * k)), by0 = Math.Max(0, Rnd(ft[1]));
@@ -1662,17 +2020,21 @@ foreach ($cand in $portList) {
   $candBase = "http://localhost:$cand/"
   $l = New-Object Net.HttpListener
   $l.Prefixes.Add($candBase)
-  $ok = $false
-  try { $l.Start(); $ok = $true } catch {}
+  $ok = $false; $why = 0
+  try { $l.Start(); $ok = $true } catch { try { $why = $_.Exception.InnerException.NativeErrorCode } catch {} }
   if ($ok) { $listener = $l; $script:Port = $cand; $script:Base = $candBase; break }
-  try {
-    $wc = New-Object Net.WebClient
-    $wc.Headers['X-Jarvis'] = '1'
-    if ($wc.DownloadString($candBase + 'api/ping') -match '"ok":true') {
-      try { [void]$wc.DownloadString($candBase + 'api/show') } catch {}
-      exit 0
-    }
-  } catch {}
+  # 32: some other program holds the port, so nothing there answers us. Asking anyway waited about 24 s for the connection to time
+  # out before the next port was tried (2026-12-28, a PC whose 47600 was held). Our own copy already running gives 183 instead.
+  if ($why -ne 32) {
+    try {
+      $wc = New-Object Net.WebClient
+      $wc.Headers['X-Jarvis'] = '1'
+      if ($wc.DownloadString($candBase + 'api/ping') -match '"ok":true') {
+        try { [void]$wc.DownloadString($candBase + 'api/show') } catch {}
+        exit 0
+      }
+    } catch {}
+  }
   try { $l.Close() } catch {}
 }
 if (-not $listener) { throw 'Baram Jarvis could not open a local port.' }
